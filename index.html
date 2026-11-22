@@ -219,9 +219,24 @@
       body.print-modal #modal-cuerpo { overflow: visible !important; }
       body.print-modal #modal-pie, body.print-modal #modal-fondo { display: none !important; }
       html.dark body, html.dark .tarjeta, html.dark #modal-caja, html.dark .bg-white { background: #fff !important; color: #0f172a !important; }
-      html.dark * { color: #0f172a !important; border-color: #cbd5e1 !important; }
+      /* v4.3: ":root body *" gana a los colores del modo oscuro (html.dark .text-slate-900…) para que la hoja impresa salga clara */
+      html.dark *, html.dark:root body * { color: #0f172a !important; border-color: #cbd5e1 !important; }
       .rep-firma { break-inside: avoid; }
+      /* v4.3: planilla semanal de permisos (hoja vertical, sin el título del modal ni bordes) */
+      body.print-planilla #modal-caja > div:first-child { display: none !important; }
+      body.print-planilla #modal-cuerpo { padding: 0 !important; }
+      body.print-planilla .hoja-impresion { border: 0 !important; padding: 0 !important; border-radius: 0 !important; }
+      body.print-planilla #modal > div { display: block !important; height: auto !important; padding: 0 !important; }
     }
+    /* v4.3: planilla semanal: subtítulos por departamento */
+    .pl-tabla tr.pl-depto td { background: #fdf2f8; color: #9d0752; font-weight: 800; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; border-bottom: 1px solid #f5c2dc; }
+    .pl-tabla td.envolver { white-space: normal; }
+    html.dark .pl-tabla tr.pl-depto td { background: rgba(193, 8, 102, .18); color: #f9a8d4; border-color: #5b2141; }
+    /* v4.3: listado de material (los anulados van tachados al final) */
+    .mt-tabla tr.mt-anulada td { color: #94a3b8; text-decoration: line-through; }
+    html.dark .mt-tabla tr.mt-anulada td { color: #64748b; }
+    @media print { .mt-tabla tr.mt-anulada td { color: #94a3b8 !important; } .mt-tabla td { font-size: 11px; } }
+    @media print { .pl-tabla tr.pl-depto td { background: #fdf2f8 !important; color: #9d0752 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; } .pl-tabla td { white-space: normal; } }
   </style>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -409,7 +424,7 @@
 
       </div>
       <p class="text-center text-xs text-slate-400">La hora oficial es la del servidor, no la de tu teléfono.<br>
-        Sumanpek App v<span class="ver-app">4.2.1</span> · © Anabel Martínez RRHH</p>
+        Sumanpek App v<span class="ver-app">4.3.0</span> · © Anabel Martínez RRHH</p>
     </main>
     <!-- v4: barra inferior de pestañas del autoservicio -->
     <nav id="mc-tabs" class="no-print fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 pb-[env(safe-area-inset-bottom)]">
@@ -448,7 +463,7 @@
           <button data-acc="compartir-app" class="btn btn-sm flex-1 bg-white/10 text-white hover:bg-white/20"><i data-lucide="qr-code" class="w-4 h-4"></i>Compartir app</button>
           <button data-acc="instalar-app" class="instalar-app hidden btn btn-sm flex-1 bg-oro-400 text-navy-950 hover:bg-oro-300"><i data-lucide="download" class="w-4 h-4"></i>Instalar</button>
         </div>
-        <p class="mt-3 text-[10px] leading-tight text-navy-200/70">Sumanpek App v<span class="ver-app">4.2.1</span><br>© Anabel Martínez RRHH</p>
+        <p class="mt-3 text-[10px] leading-tight text-navy-200/70">Sumanpek App v<span class="ver-app">4.3.0</span><br>© Anabel Martínez RRHH</p>
       </div>
     </aside>
 
@@ -627,7 +642,7 @@
             <p class="text-sm text-slate-500">Reposos, permisos, faltas justificadas y saldo de vacaciones</p>
           </div>
           <div class="flex flex-wrap gap-2 no-print">
-            <button data-acc="imprimir" class="btn-sec"><i data-lucide="printer" class="w-4 h-4"></i>Imprimir</button>
+            <button data-acc="planilla-permisos" class="btn-sec"><i data-lucide="printer" class="w-4 h-4"></i>Planilla semanal</button>
             <button data-acc="nuevo-permiso" class="btn-primario solo-rrhh"><i data-lucide="plus" class="w-4 h-4"></i>Registrar permiso</button>
           </div>
         </div>
@@ -640,6 +655,7 @@
           <select id="per-tipo" class="campo"></select>
           <select id="per-estado" class="campo"></select>
         </div>
+        <div id="per-recuperar" class="tarjeta mb-5 hidden"></div>
         <div class="tarjeta mb-5">
           <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
             <h3 class="titulo-tarjeta">Registro de permisos</h3>
@@ -804,6 +820,7 @@
           <div><h2 class="text-2xl font-extrabold text-slate-900">Pedidos de clientes</h2>
             <p class="text-sm text-slate-500">Flujo entre departamentos: Ventas registra → RRHH autoriza → cada etapa trabaja y avisa a la siguiente → Ventas avisa al cliente.</p></div>
           <div class="flex flex-wrap gap-2 no-print">
+            <button data-acc="encuestas-clientes" class="btn-sec"><i data-lucide="star" class="w-4 h-4"></i>Encuesta a clientes</button>
             <button data-acc="exportar" data-tabla="t-pedidos" data-nombre="pedidos" class="btn-sec"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i>Exportar como CSV</button>
             <button data-acc="nuevo-pedido" class="btn-primario solo-rrhh"><i data-lucide="plus" class="w-4 h-4"></i>Nuevo pedido</button>
           </div>
@@ -823,7 +840,8 @@
       <section id="s-materiales" class="seccion hidden">
         <div class="flex flex-wrap items-end justify-between gap-3 mb-5"><div><h2 class="text-2xl font-extrabold text-slate-900">Material faltante</h2>
           <p class="text-sm text-slate-500">Alertas que envían los departamentos desde su teléfono. Las recibe compras (Ajustes → Material faltante) y RRHH.</p></div>
-          <button data-acc="exportar" data-tabla="t-material" data-nombre="material" class="btn-sec"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i>Exportar como CSV</button></div>
+          <div class="flex flex-wrap gap-2 no-print"><button data-acc="imprimir-material" class="btn-sec"><i data-lucide="printer" class="w-4 h-4"></i>Imprimir listado</button>
+          <button data-acc="exportar" data-tabla="t-material" data-nombre="material" class="btn-sec"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i>Exportar como CSV</button></div></div>
         <div id="ma-resumen" class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-5"></div>
         <div class="tarjeta"><div id="ma-lista" class="overflow-x-auto scroll-fino"></div></div>
       </section>
@@ -883,6 +901,6 @@
     </main>
   </section>
 
-  <script src="app.js?v=4.2.1"></script>
+  <script src="app.js?v=4.3.0"></script>
 </body>
 </html>

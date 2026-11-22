@@ -15,9 +15,9 @@ const CONFIG = {
   GOOGLE_CLIENT_ID: '110601279842-om0i0kqev5ut2q8quu71v8j82cf1b3hs.apps.googleusercontent.com'
 };
 
-const VERSION = '4.2.1';
+const VERSION = '4.3.0';
 /** Fecha y hora en que se terminó de desarrollar esta versión (se muestra en el aviso de actualización). */
-const VERSION_FECHA = '2026-11-11T21:30:00-04:00';
+const VERSION_FECHA = '2026-11-22T14:27:00-04:00';
 const APP_NOMBRE = 'Sumanpek App';
 const APP_AUTOR = 'Anabel Martínez RRHH';
 const APP_URL = 'https://sumanpek.github.io/';
@@ -377,7 +377,8 @@ function barra(delta) {
 const LECTURAS = new Set(['sesion', 'pendientes', 'miHistorial', 'misSolicitudes', 'listarEmpleados', 'expediente', 'datosPeriodo',
   'descargarDocumento', 'descargarSoporte', 'estadoAcceso', 'misPermisos', 'ajustes',
   'planificacion', 'miAgenda', 'curriculums', 'descargarCurriculum', 'ayuda', 'descargarManual', 'auditoria', 'misNotificaciones', 'pushConfig',
-  'alertasMaterial', 'misConsultasExtra', 'consultasExtra', 'pedidos', 'encuestas', 'resultadosEncuesta', 'misEncuestas', 'misConstancias', 'constancias', 'descargarConstancia', 'descargarCedulaCV']);
+  'alertasMaterial', 'misConsultasExtra', 'consultasExtra', 'pedidos', 'encuestas', 'resultadosEncuesta', 'misEncuestas', 'misConstancias', 'constancias', 'descargarConstancia', 'descargarCedulaCV',
+  'reporteMaterial', 'encuestasClientes', 'calcularResponsabilidad', 'produccionMes']);
 
 async function api(action, payload = {}, { silencioso = false, texto = 'Cargando…' } = {}) {
   if (S.versionDesigual && !LECTURAS.has(action)) {
@@ -1412,10 +1413,10 @@ function empleadosDelPeriodo(desde, hasta, depto, q) {
 }
 
 function resumir(filas) {
-  const t = { n: filas.length, esperados: 0, asistidos: 0, asistidosLab: 0, aTiempo: 0, tardes: 0, justificados: 0, ausencias: 0,
+  const t = { n: filas.length, esperados: 0, asistidos: 0, asistidosLab: 0, laborables: 0, aTiempo: 0, tardes: 0, justificados: 0, ausencias: 0,
     pendientes: 0, sinSalida: 0, minRetraso: 0, minTrabajados: 0, minExtra: 0, conExtra: 0, evalSuma: 0, evalN: 0 };
   filas.forEach(r => {
-    ['esperados', 'asistidos', 'asistidosLab', 'aTiempo', 'tardes', 'justificados', 'ausencias', 'pendientes', 'sinSalida', 'minRetraso', 'minTrabajados', 'minExtra']
+    ['esperados', 'asistidos', 'asistidosLab', 'laborables', 'aTiempo', 'tardes', 'justificados', 'ausencias', 'pendientes', 'sinSalida', 'minRetraso', 'minTrabajados', 'minExtra']
       .forEach(k => { t[k] += r[k]; });
     if (r.minExtra > 0) t.conExtra++;
     if (r.evalProm !== null) { t.evalSuma += r.evalProm; t.evalN++; }
@@ -1427,6 +1428,13 @@ function resumir(filas) {
   return t;
 }
 
+/**
+ * Indicadores de asistencia por persona y por departamento en un período.
+ * v4.3: "laborables" = todos los días laborables del contrato que ya pasaron (hoy, solo si ya cerró la jornada
+ * o si la persona vino). Es la base de "Asistidas" (asistidosLab / laborables): los permisos NO la reducen.
+ * El % de asistencia sigue igual (asistidosLab / (esperados − justificados)). Un permiso de medio día o por
+ * horas no justifica faltar todo el día: sin marcaje, ese día es ausencia.
+ */
 function calcularKPIs(empleados, asistencia, permisos, evaluaciones, desde, hasta) {
   // v4.2: antes de la fecha de inicio del sistema no hay datos (no se cuentan ausencias)
   const inicio = S.sesion.inicioSistema || '';
@@ -1438,13 +1446,13 @@ function calcularKPIs(empleados, asistencia, permisos, evaluaciones, desde, hast
   const fechas = rangoFechas(desde, hasta);
   const idx = new Map();
   asistencia.forEach(a => idx.set(a.EmpleadoID + '|' + a.Fecha, a));
-  const aprobados = permisos.filter(p => p.Estado === 'Aprobado');
+  const aprobados = permisos.filter(p => p.Estado === 'Aprobado' && !esParcial(p));   // v4.3: los parciales no justifican el día
   const diario = {};
   fechas.forEach(f => { diario[f] = { aTiempo: 0, tarde: 0, ausente: 0, justificado: 0 }; });
 
   const filas = empleados.map(e => {
     const lab = diasLabDe(e);   // v4: cada persona con su horario (general o especial)
-    const r = { e, esperados: 0, asistidos: 0, asistidosLab: 0, aTiempo: 0, tardes: 0, justificados: 0, ausencias: 0,
+    const r = { e, esperados: 0, asistidos: 0, asistidosLab: 0, laborables: 0, aTiempo: 0, tardes: 0, justificados: 0, ausencias: 0,
       pendientes: 0, sinSalida: 0, minRetraso: 0, minTrabajados: 0, minExtra: 0, fechasAusente: [] };
     const permE = aprobados.filter(p => p.EmpleadoID === e.ID);
     fechas.forEach(f => {
@@ -1454,7 +1462,7 @@ function calcularKPIs(empleados, asistencia, permisos, evaluaciones, desde, hast
       const reg = idx.get(e.ID + '|' + f);
       if (reg && reg.Entrada) {
         r.asistidos++;
-        if (laborable && enContrato) { r.esperados++; r.asistidosLab++; }
+        if (laborable && enContrato) { r.esperados++; r.asistidosLab++; r.laborables++; }
         const ret = num(reg.MinRetraso);
         if (ret > 0) { r.tardes++; r.minRetraso += ret; diario[f].tarde++; } else { r.aTiempo++; diario[f].aTiempo++; }
         r.minTrabajados += num(reg.MinTrabajados);
@@ -1463,6 +1471,7 @@ function calcularKPIs(empleados, asistencia, permisos, evaluaciones, desde, hast
         return;
       }
       if (!laborable || !enContrato) return;
+      if (f < hoy || hoyCerrado) r.laborables++;
       const justificado = permE.some(p => p.FechaInicio <= f && p.FechaFin >= f) ||
         (f === hoy && ['Vacaciones', 'Reposo', 'Permiso'].includes(e.Estado));
       if (justificado) { r.esperados++; r.justificados++; diario[f].justificado++; return; }
@@ -1483,6 +1492,9 @@ function calcularKPIs(empleados, asistencia, permisos, evaluaciones, desde, hast
     .map(d => Object.assign({ depto: d }, resumir(grupos[d])));
   return { filas, tot: resumir(filas), porDepto, diario, fechas };
 }
+
+/** v4.3: "4/6" = días asistidos de todos los laborables que ya pasaron (los permisos no restan). */
+const textoAsistidas = r => `${r.asistidosLab}<span class="text-xs text-slate-400">/${r.laborables}</span>`;
 
 function saldoVacaciones(e, permisos = S.permisos, hoy = hoyStr()) {
   if (!e.FechaIngreso) return null;
@@ -1555,7 +1567,8 @@ function exportarTabla(id, nombre) {
   const cols = t.columnas.filter(c => c.c);
   const celda = v => {
     let s = String(v ?? '');
-    if (/^[=+@]/.test(s)) s = "'" + s;
+    // Evita fórmulas al abrir el CSV en Excel o Sheets (v4.3: también "-" seguido de texto y tabuladores; los números negativos quedan igual)
+    if (/^[=+@\t\r]/.test(s) || /^-(?![\d.,]*$)/.test(s)) s = "'" + s;
     return /[";\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   };
   const lineas = [cols.map(c => celda(c.t)).join(';')].concat(t.filas.map(f => cols.map(c => celda(c.c(f))).join(';')));
@@ -1723,7 +1736,7 @@ async function cargarDashboard(forzar = false) {
     { t: 'Cédula', v: r => esc(r.e.Cedula), c: r => r.e.Cedula },
     { t: 'Departamento', v: r => esc(r.e.Departamento), s: r => r.e.Departamento, c: r => r.e.Departamento },
     { t: 'Jornadas', v: r => r.esperados, s: r => r.esperados, c: r => r.esperados, cls: 'text-right' },
-    { t: 'Asistidas', v: r => r.asistidos, s: r => r.asistidos, c: r => r.asistidos, cls: 'text-right' },
+    { t: 'Asistidas', v: r => textoAsistidas(r), s: r => r.asistidosLab, c: r => `${r.asistidosLab} de ${r.laborables}`, cls: 'text-right whitespace-nowrap' },
     { t: 'Ausencias', v: r => r.ausencias ? `<span class="text-rose-600 font-semibold" title="${esc(r.fechasAusente.map(fmtFecha).join(', '))}">${r.ausencias}</span>` : '0', s: r => r.ausencias, c: r => r.ausencias, cls: 'text-right' },
     { t: 'Justif.', v: r => r.justificados, s: r => r.justificados, c: r => r.justificados, cls: 'text-right' },
     { t: 'Retrasos', v: r => r.tardes ? `<span class="text-amber-600 font-semibold">${r.tardes}</span> <span class="text-xs text-slate-400">(${fmtMin(r.minRetraso)})</span>` : '0', s: r => r.minRetraso, c: r => r.tardes, cls: 'text-right whitespace-nowrap' },
@@ -2169,8 +2182,10 @@ function expPermisos({ empleado: e, permisos }) {
       .map(([t, x]) => `<div class="tarjeta p-4"><p class="text-xs font-semibold text-slate-500">${t}</p><p class="text-2xl font-extrabold mt-1">${x}</p></div>`).join('')}
     </div><p class="text-xs text-slate-500 mb-5">Próximo aniversario: <b>${fmtFecha(v.proximo)}</b> · le corresponderán <b>${v.diasProximo}</b> días hábiles. ${v.previos ? `Incluye <b>${v.previos}</b> día(s) disfrutados antes del sistema.` : ''}</p>
     <button data-acc="vac-previas" data-id="${esc(e.ID)}" class="btn-sec btn-sm mb-5 solo-rrhh no-print"><i data-lucide="calendar-check" class="w-4 h-4"></i>Vacaciones tomadas antes del sistema</button>` : '';
-  const filas = permisos.length ? `<div class="tarjeta overflow-x-auto"><table class="tabla"><thead><tr><th>Tipo</th><th>Desde</th><th>Hasta</th><th class="text-right">Días</th><th>Estado</th><th>Observación</th><th class="no-print"></th></tr></thead><tbody>
-    ${permisos.map(p => `<tr><td class="font-medium">${esc(p.Tipo)}</td><td>${fmtFecha(p.FechaInicio)}</td><td>${fmtFecha(p.FechaFin)}</td><td class="text-right">${esc(p.Dias)}</td><td>${insigniaEstado(p.Estado)}</td><td class="envolver text-xs text-slate-500">${esc(p.Observacion)}</td>
+  const filas = permisos.length ? `<div class="tarjeta overflow-x-auto"><table class="tabla"><thead><tr><th>Tipo</th><th>Desde</th><th>Hasta</th><th class="text-right">Días</th><th>Duración</th><th class="text-right">Horas</th><th>Remunerado</th><th>Estado</th><th>Observación</th><th class="no-print"></th></tr></thead><tbody>
+    ${permisos.map(p => `<tr><td class="font-medium">${esc(p.Tipo)}</td><td>${fmtFecha(p.FechaInicio)}</td><td>${fmtFecha(p.FechaFin)}</td><td class="text-right">${esParcial(p) ? '—' : esc(p.Dias)}</td>
+      <td>${esc(duracionDe(p))}${ventanaPermiso(p) ? `<div class="text-xs text-slate-400">${esc(ventanaPermiso(p).desde)}–${esc(ventanaPermiso(p).hasta)}</div>` : ''}</td><td class="text-right whitespace-nowrap">${horasDePermiso(p)}</td>
+      <td class="text-xs">${esc(textoRemunerado(p, true))}</td><td>${insigniaEstado(p.Estado)}</td><td class="envolver text-xs text-slate-500">${esc(p.Observacion)}</td>
       <td class="text-right no-print whitespace-nowrap solo-rrhh"><button data-acc="editar-permiso" data-id="${esc(p.ID)}" class="btn-fantasma btn-sm"><i data-lucide="pencil" class="w-4 h-4"></i></button><button data-acc="borrar-permiso" data-id="${esc(p.ID)}" class="btn-fantasma btn-sm text-rose-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button></td></tr>`).join('')}
     </tbody></table></div>` : '<p class="text-center text-sm text-slate-400 py-8">Sin permisos registrados.</p>';
   return `${tarjetas}<div class="flex justify-between items-center mb-3"><h5 class="font-bold text-sm text-marca-700">Historial</h5>
@@ -2559,6 +2574,76 @@ async function borrarAsistencia(id) {
 }
 
 /* ======================= 16. PERMISOS Y VACACIONES ======================= */
+/* ---- v4.3: duración, horas y remuneración (las mismas reglas que el servidor) ---- */
+const DURACION_COMPLETA = 'Día completo';
+const CON_HORAS_POR_RECUPERAR = 'Remunerado con horas por recuperar';
+const DURACIONES_PERMISO = ['Día completo', 'Mañana', 'Tarde', 'Por horas'];
+
+/** Duración de un permiso. Los permisos viejos (sin dato) son de día completo. */
+const duracionDe = p => (DURACIONES_PERMISO.includes(p?.Duracion) ? p.Duracion : DURACION_COMPLETA);
+const esParcial = p => duracionDe(p) !== DURACION_COMPLETA;
+
+/** Horas de mañana y tarde que definió RRHH en Ajustes (iguales para todo el personal). */
+function horasPermiso() {
+  const h = S.sesion?.horasPermiso || {};
+  return { manana: h.manana || { desde: '07:30', hasta: '12:00' }, tarde: h.tarde || { desde: '13:00', hasta: '17:30' } };
+}
+
+/** Minutos entre dos horas "HH:mm" sin contar el almuerzo (el de Ajustes; de fábrica, 12:00 a 13:00). */
+function minutosSinAlmuerzo(desde, hasta) {
+  const a = minutos(desde), b = minutos(hasta);
+  if (!(b > a)) return 0;
+  const alm = S.sesion?.almuerzo || {}, ad = minutos(alm.desde || '12:00'), ah = minutos(alm.hasta || '13:00');
+  return Math.round(b - a - Math.max(0, Math.min(b, ah) - Math.max(a, ad)));
+}
+
+/** Horario { desde, hasta } de un permiso de medio día o por horas (null si es de día completo). */
+function ventanaPermiso(p) {
+  const d = duracionDe(p);
+  if (d === DURACION_COMPLETA) return null;
+  const h = horasPermiso(), def = d === 'Mañana' ? h.manana : d === 'Tarde' ? h.tarde : {};
+  const desde = String(p.HoraDesde || def.desde || '').slice(0, 5), hasta = String(p.HoraHasta || def.hasta || '').slice(0, 5);
+  return desde && hasta ? { desde, hasta } : null;
+}
+
+/** Minutos de la jornada general de un día, sin almuerzo (igual que el servidor). */
+function minutosJornada(f) {
+  const dia = diaSemana(f), h = S.sesion?.horario || {};
+  if (!(S.sesion?.diasLaborables || [1, 2, 3, 4, 5, 6]).includes(dia)) return 0;
+  return minutosSinAlmuerzo(h.entrada || '08:00', dia === 6 ? (h.salidaSabado || '12:00') : (h.salida || '17:00'));
+}
+
+/** Minutos que cubre un permiso: su horario si es parcial; si no, la jornada de cada día laborable. */
+function minutosPermiso(p) {
+  const v = ventanaPermiso(p);
+  if (v) return minutosSinAlmuerzo(v.desde, v.hasta);
+  if (!p.FechaInicio || !p.FechaFin || p.FechaFin < p.FechaInicio) return 0;
+  return rangoFechas(p.FechaInicio, p.FechaFin).reduce((s, f) => s + minutosJornada(f), 0);
+}
+
+/** "2 h 30 min" (o "4 h"). */
+const textoMin = m => { m = Math.round(num(m)); const h = Math.floor(m / 60), r = m % 60; return h ? (r ? `${h} h ${r} min` : `${h} h`) : `${r} min`; };
+
+/** Texto de la duración: "Mañana · 07:30–12:00 (4 h 30 min)" o "Día completo". */
+function textoDuracion(p) {
+  const v = ventanaPermiso(p);
+  return v ? `${duracionDe(p)} · ${v.desde}–${v.hasta} (${textoMin(minutosPermiso(p))})` : DURACION_COMPLETA;
+}
+
+/** Columna "Horas": solo para permisos de medio día o por horas. */
+const horasDePermiso = p => (esParcial(p) ? textoMin(minutosPermiso(p)) : '—');
+
+/** Texto de "Remunerado" para RRHH y Dirección (el empleado nunca lo recibe). */
+function textoRemunerado(p, corto = false) {
+  if (!p.Remunerado) return corto ? '—' : 'Sin indicar';
+  if (p.Remunerado !== CON_HORAS_POR_RECUPERAR) return p.Remunerado;
+  const t = `${textoMin(p.MinRecuperar)} por recuperar`;
+  return corto ? `Sí · ${t}${p.Recuperado === 'SI' ? ' (recuperadas)' : ''}` : `${p.Remunerado} · ${t}${p.Recuperado === 'SI' ? ' ✔ recuperadas' : ''}`;
+}
+
+/** Permisos con horas que aún no se han recuperado (solo aprobados). */
+const porRecuperar = lista => lista.filter(p => p.Estado === 'Aprobado' && p.Remunerado === CON_HORAS_POR_RECUPERAR && p.Recuperado !== 'SI' && num(p.MinRecuperar) > 0);
+
 async function cargarPermisos(forzar = false) {
   try { await asegurarCatalogo(forzar); } catch (e) { return toast(e.message, 'error'); }
   pintarPermisos();
@@ -2576,7 +2661,10 @@ function pintarPermisos() {
     { t: 'Tipo', v: p => `${esc(p.Tipo)}${p.Origen === 'EMPLEADO' ? '<div class="text-[11px] text-navy-700 font-semibold">📱 Solicitado por el empleado</div>' : ''}${p.SoporteFileID ? `<button data-acc="ver-soporte" data-id="${esc(p.ID)}" class="text-xs text-navy-700 hover:text-marca-700"><i data-lucide="paperclip" class="w-3.5 h-3.5 inline"></i> soporte</button>` : ''}`, s: p => p.Tipo, c: p => p.Tipo },
     { t: 'Desde', v: p => fmtFecha(p.FechaInicio), s: p => p.FechaInicio, c: p => p.FechaInicio },
     { t: 'Hasta', v: p => fmtFecha(p.FechaFin), s: p => p.FechaFin, c: p => p.FechaFin },
-    { t: 'Días', v: p => esc(p.Dias), s: p => num(p.Dias), c: p => p.Dias, cls: 'text-right' },
+    { t: 'Días', v: p => (esParcial(p) ? '—' : esc(p.Dias)), s: p => num(p.Dias), c: p => p.Dias, cls: 'text-right' },
+    { t: 'Duración', v: p => { const w = ventanaPermiso(p); return w ? `${esc(duracionDe(p))}<div class="text-xs text-slate-400">${esc(w.desde)}–${esc(w.hasta)}</div>` : esc(DURACION_COMPLETA); }, s: p => duracionDe(p), c: p => duracionDe(p) },
+    { t: 'Horas', v: p => horasDePermiso(p), s: p => (esParcial(p) ? minutosPermiso(p) : 0), c: p => horasDePermiso(p), cls: 'text-right whitespace-nowrap' },
+    { t: 'Remunerado', v: p => `<span class="text-xs ${p.Remunerado ? 'text-slate-700' : 'text-slate-400'}">${esc(textoRemunerado(p, true))}</span>`, s: p => p.Remunerado || '', c: p => textoRemunerado(p) },
     { t: 'Estado', v: p => insigniaEstado(p.Estado) + (p.ComentarioRevision ? `<p class="text-xs text-slate-500 mt-1">${esc(p.ComentarioRevision)}</p>` : ''), s: p => p.Estado, c: p => p.Estado },
     { t: 'Observación', v: p => `<span class="text-xs text-slate-500">${esc(p.Observacion)}</span>`, c: p => p.Observacion, cls: 'envolver' },
     { t: '', v: p => `<div class="flex justify-end gap-1 no-print whitespace-nowrap">
@@ -2585,6 +2673,7 @@ function pintarPermisos() {
         <button data-acc="editar-permiso" data-id="${esc(p.ID)}" class="solo-rrhh btn-fantasma btn-sm" title="Editar"><i data-lucide="pencil" class="w-4 h-4"></i></button>
         <button data-acc="borrar-permiso" data-id="${esc(p.ID)}" class="solo-rrhh btn-fantasma btn-sm text-rose-600" title="Eliminar"><i data-lucide="trash-2" class="w-4 h-4"></i></button></div>`, cls: 'text-right' }
   ], lista, { vacio: 'No hay permisos registrados con estos filtros.' });
+  pintarHorasPorRecuperar(q, dep);
 
   const vac = S.empleados.filter(e => e.Estado !== 'Inactivo' && coincide(e, q) && (!dep || e.Departamento === dep)).sort(ordenarNombre)
     .map(e => Object.assign({ e }, saldoVacaciones(e) || { anios: 0, generados: 0, disfrutados: 0, pendientes: 0, proximo: '', diasProximo: 15 }));
@@ -2600,6 +2689,146 @@ function pintarPermisos() {
   ], vac, { vacio: 'Sin empleados activos.' });
 }
 
+/** Tarjeta "Horas por recuperar": cuánto debe cada persona; RRHH marca cuando se recuperaron. No toca las horas extra. */
+function pintarHorasPorRecuperar(q = '', dep = '') {
+  const cont = $('#per-recuperar');
+  if (!cont) return;
+  const pend = porRecuperar(S.permisos).map(p => Object.assign({ _e: empPorId(p.EmpleadoID) || {} }, p))
+    .filter(p => coincide(p._e, q) && (!dep || p._e.Departamento === dep));
+  cont.classList.toggle('hidden', !pend.length);
+  if (!pend.length) { cont.innerHTML = ''; return; }
+  const grupos = {};
+  pend.forEach(p => { (grupos[p.EmpleadoID] = grupos[p.EmpleadoID] || []).push(p); });
+  const total = pend.reduce((s, p) => s + num(p.MinRecuperar), 0);
+  const filas = Object.values(grupos).sort((a, b) => ordenarNombre(a[0]._e, b[0]._e)).map(ps => {
+    const e = ps[0]._e, suma = ps.reduce((s, p) => s + num(p.MinRecuperar), 0);
+    return `<div class="px-5 py-3">
+      <div class="flex items-center justify-between gap-3"><button data-acc="ver-expediente" data-id="${esc(e.ID)}" data-tab="permisos" class="font-semibold text-slate-800 hover:text-marca-700 text-left truncate">${esc(nombreCompleto(e))}</button>
+        <span class="shrink-0 text-sm font-extrabold text-marca-700 tabular-nums">${esc(textoMin(suma))}</span></div>
+      ${ps.map(p => `<div class="mt-1.5 flex items-center justify-between gap-2 text-xs text-slate-500">
+        <span class="min-w-0">${esc(p.Tipo)} · ${esc(fmtFecha(p.FechaInicio))}${p.FechaFin !== p.FechaInicio ? ' → ' + esc(fmtFecha(p.FechaFin)) : ''}${esParcial(p) ? ' · ' + esc(duracionDe(p)) : ''} · <b>${esc(textoMin(p.MinRecuperar))}</b></span>
+        <button data-acc="marcar-recuperado" data-id="${esc(p.ID)}" class="solo-rrhh btn-sec btn-sm shrink-0"><i data-lucide="check-check" class="w-4 h-4"></i>Marcar recuperado</button></div>`).join('')}
+    </div>`;
+  }).join('');
+  cont.innerHTML = `<div class="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+      <div><h3 class="titulo-tarjeta">Horas por recuperar</h3><p class="text-xs text-slate-400">Permisos remunerados con horas por recuperar. No cambia las horas extra.</p></div>
+      <span class="insignia bg-oro-100 text-navy-900">${Object.keys(grupos).length} persona${Object.keys(grupos).length === 1 ? '' : 's'} · ${esc(textoMin(total))}</span></div>
+    <div class="divide-y divide-slate-100">${filas}</div>`;
+  iconos();
+}
+
+/** RRHH confirma que la persona ya recuperó las horas de ese permiso. */
+async function marcarRecuperado(id) {
+  const p = S.permisos.find(x => x.ID === id);
+  if (!p) return;
+  if (!await dialogo({ titulo: '¿Horas recuperadas?', mensaje: `${nombreCompleto(empPorId(p.EmpleadoID))} recuperó ${textoMin(p.MinRecuperar)} del permiso del ${fmtFecha(p.FechaInicio)}. Saldrá de la lista de horas por recuperar.`, boton: 'Marcar recuperado' })) return;
+  try {
+    const r = await api('marcarRecuperado', { id }, { texto: 'Guardando…' });
+    Object.assign(p, r);
+    toast('Horas marcadas como recuperadas.', 'ok');
+    invalidarCache();
+    pintarPermisos();
+  } catch (e) { toast(e.message, 'error', 6000); }
+}
+
+/* ---- v4.3: planilla semanal de permisos (lunes a sábado), con su propio formato de impresión ---- */
+
+/** Lunes de la semana de una fecha (el domingo pertenece a la semana que empezó el lunes anterior). */
+const lunesDe = f => sumarDias(f, -(diaSemana(f) - 1));
+
+/** Abre la planilla semanal con su selector de semana y departamento. */
+async function formPlanillaPermisos() {
+  try { await asegurarCatalogo(); } catch (e) { return toast(e.message, 'error'); }
+  const hoy = hoyStr();
+  abrirModal({
+    titulo: 'Planilla semanal de permisos',
+    ancho: 'sm:max-w-5xl',
+    cuerpo: `<div class="no-print grid sm:grid-cols-3 gap-3 mb-4">
+        <div><label class="etiqueta">Semana</label><select id="pl-semana" class="campo">${opciones([{ v: 'esta', t: 'Esta semana' }, { v: 'anterior', t: 'Semana anterior' }, { v: 'otra', t: 'Otra semana…' }], 'esta')}</select></div>
+        <div id="pl-fecha-caja" class="hidden"><label class="etiqueta">Cualquier día de esa semana</label><input id="pl-fecha" type="date" class="campo" value="${esc(hoy)}"></div>
+        <div><label class="etiqueta">Departamento</label><select id="pl-depto" class="campo">${opciones(S.sesion.departamentos || [], $('#per-depto')?.value || '', 'Todos los departamentos')}</select></div>
+      </div>
+      <p class="no-print text-xs text-slate-500 mb-3">Salen los permisos <b>aprobados</b> de lunes a sábado de la semana elegida. Para guardarla como PDF: pulsa <b>Imprimir / Guardar PDF</b> y en "Destino" elige <b>Guardar como PDF</b>.</p>
+      <div id="pl-hoja" class="hoja-impresion rounded-xl border border-slate-200 p-4 sm:p-7"></div>`,
+    pie: `<button data-acc="cancelar-modal" class="btn-sec">Cerrar</button><button data-acc="imprimir-planilla" class="btn-primario"><i data-lucide="printer" class="w-4 h-4"></i>Imprimir / Guardar PDF</button>`
+  });
+  $('#pl-semana').addEventListener('change', () => { $('#pl-fecha-caja').classList.toggle('hidden', $('#pl-semana').value !== 'otra'); pintarPlanillaPermisos(); });
+  ['#pl-fecha', '#pl-depto'].forEach(id => $(id).addEventListener('change', pintarPlanillaPermisos));
+  pintarPlanillaPermisos();
+}
+
+/** Lunes de la semana elegida en el selector. */
+function semanaElegida() {
+  const hoy = hoyStr(), op = $('#pl-semana')?.value || 'esta';
+  if (op === 'anterior') return sumarDias(lunesDe(hoy), -7);
+  if (op === 'otra' && /^\d{4}-\d{2}-\d{2}$/.test($('#pl-fecha')?.value || '')) return lunesDe($('#pl-fecha').value);
+  return lunesDe(hoy);
+}
+
+/**
+ * Recorta un permiso a la semana (lunes a sábado): fechas y días solo de la parte que cae en ella,
+ * con la nota "Continúa de la semana anterior" o "Sigue la próxima semana".
+ */
+function recortarASemana(p, lunes, sabado) {
+  const ini = p.FechaInicio < lunes ? lunes : p.FechaInicio, fin = p.FechaFin > sabado ? sabado : p.FechaFin;
+  const lab = S.sesion.diasLaborables || [1, 2, 3, 4, 5, 6];
+  const dias = rangoFechas(ini, fin).filter(f => lab.includes(diaSemana(f))).length;
+  const notas = [];
+  if (p.FechaInicio < lunes) notas.push('Continúa de la semana anterior');
+  if (p.FechaFin > sabado) notas.push('Sigue la próxima semana');
+  return Object.assign({}, p, { _ini: ini, _fin: fin, _dias: esParcial(p) ? 0 : dias, _notas: notas });
+}
+
+/** Dibuja la planilla semanal: resumen, tabla por departamento y firmas. */
+function pintarPlanillaPermisos() {
+  const cont = $('#pl-hoja');
+  if (!cont) return;
+  const lunes = semanaElegida(), sabado = sumarDias(lunes, 5), depto = $('#pl-depto').value;
+  const lista = S.permisos.filter(p => p.Estado === 'Aprobado' && p.FechaInicio <= sabado && p.FechaFin >= lunes)
+    .map(p => Object.assign({ _e: empPorId(p.EmpleadoID) || {} }, p))
+    .filter(p => !depto || p._e.Departamento === depto)
+    .map(p => recortarASemana(p, lunes, sabado))
+    .sort((a, b) => (a._e.Departamento || '').localeCompare(b._e.Departamento || '', 'es') || ordenarNombre(a._e, b._e) || (a._ini < b._ini ? -1 : 1));
+  const cuenta = v => lista.filter(p => p.Remunerado === v).length;
+  const semanaTxt = `Semana del ${fmtFecha(lunes)} al ${fmtFecha(sabado)}`;
+  const chip = (t, v, cls = '') => `<div class="rounded-xl border border-slate-200 px-3 py-2 ${cls}"><p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">${t}</p><p class="text-lg font-extrabold text-slate-900 tabular-nums">${v}</p></div>`;
+  const fechas = p => p._ini === p._fin ? esc(fmtFechaCorta(p._ini)) : `${esc(fmtFechaCorta(p._ini))} – ${esc(fmtFechaCorta(p._fin))}`;
+  const cuanto = p => esParcial(p) ? `${esc(duracionDe(p))}<span class="block text-[10px] text-slate-400">${esc(ventanaPermiso(p)?.desde || '')}–${esc(ventanaPermiso(p)?.hasta || '')}</span>` : `${p._dias} día${p._dias === 1 ? '' : 's'}`;
+  const deptos = [...new Set(lista.map(p => p._e.Departamento || 'Sin departamento'))];
+  const cuerpo = deptos.map(d => `<tr class="pl-depto"><td colspan="6">${esc(d)}</td></tr>` + lista.filter(p => (p._e.Departamento || 'Sin departamento') === d).map(p => `<tr>
+      <td><b>${esc(nombreCompleto(p._e))}</b><span class="block text-[10px] text-slate-400">C.I. ${esc(p._e.Cedula || '')}</span></td>
+      <td class="envolver">${esc(p.Tipo)}${p.Observacion ? `<span class="block text-[10px] text-slate-400">${esc(p.Observacion)}</span>` : ''}</td>
+      <td>${fechas(p)}${p._notas.map(n => `<span class="block text-[10px] font-semibold text-marca-700">${esc(n)}</span>`).join('')}</td>
+      <td>${cuanto(p)}</td><td class="text-right">${horasDePermiso(p)}</td><td class="envolver">${esc(textoRemunerado(p))}</td></tr>`).join('')).join('');
+  cont.innerHTML = `<div class="flex flex-wrap items-start justify-between gap-4 pb-4 mb-4 border-b-2 border-navy-900">
+      <div class="flex items-center gap-3"><img src="logo.png" alt="" class="h-12 w-12 object-contain">
+        <div><p class="text-lg font-extrabold text-navy-900 leading-tight">Sumanpek, C.A.</p><p class="text-xs text-slate-500">Recursos Humanos · Permisos y vacaciones</p></div></div>
+      <div class="text-right"><p class="font-extrabold text-slate-900">Planilla semanal de permisos</p><p class="text-sm text-slate-600">${esc(semanaTxt)}${depto ? ' · ' + esc(depto) : ''}</p>
+        <p class="text-[11px] text-slate-400">Generada el ${esc(new Date().toLocaleString('es-VE'))}</p></div></div>
+    <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 mb-4">
+      ${chip('Semana', `<span class="text-sm">${esc(fmtFechaCorta(lunes))} – ${esc(fmtFechaCorta(sabado))}</span>`, 'col-span-2 sm:col-span-1')}${chip('Total', lista.length)}${chip('Remunerados', cuenta('Remunerado'))}${chip('No remunerados', cuenta('No remunerado'))}${chip('Con horas por recuperar', cuenta(CON_HORAS_POR_RECUPERAR))}</div>
+    <div class="overflow-x-auto"><table class="rep-tabla pl-tabla"><thead><tr><th>Empleado</th><th>Tipo</th><th>Fechas en la semana</th><th>Duración</th><th class="text-right">Horas</th><th>Remunerado</th></tr></thead>
+      <tbody>${cuerpo || '<tr><td colspan="6" class="text-center text-slate-400 py-6">No hay permisos aprobados en esta semana.</td></tr>'}</tbody></table></div>
+    <div class="rep-firma grid grid-cols-2 gap-10 mt-14">${['Recursos Humanos', 'Dirección'].map(f => `<div class="text-center"><div class="border-t border-slate-400 pt-1 text-xs text-slate-600">${f}</div></div>`).join('')}</div>
+    <p class="text-[10px] text-slate-400 mt-6 text-center">Sumanpek App · © Anabel Martínez RRHH · Solo días de lunes a sábado; el domingo no es laborable.</p>`;
+}
+
+/**
+ * Imprime solo la planilla (hoja vertical, tema claro, sin página en blanco).
+ * Usa una hoja de estilos temporal: la regla general de la app imprime en horizontal.
+ */
+function imprimirPlanilla() {
+  const estilo = document.createElement('style');
+  estilo.id = 'print-planilla-estilo';
+  estilo.textContent = '@page { size: portrait; margin: 12mm; }';
+  document.head.appendChild(estilo);
+  document.body.classList.add('print-modal', 'print-planilla');
+  const quitar = () => { document.body.classList.remove('print-modal', 'print-planilla'); estilo.remove(); window.removeEventListener('afterprint', quitar); };
+  window.addEventListener('afterprint', quitar);
+  setTimeout(() => { window.print(); setTimeout(quitar, 1500); }, 50);
+}
+
+/** Formulario de RRHH para registrar o editar un permiso (v4.3: duración, horas y remuneración). */
 async function formPermiso({ id = null, emp = null } = {}) {
   try { await asegurarCatalogo(); } catch (e) { return toast(e.message, 'error'); }
   const fuente = S.exp ? S.exp.permisos.concat(S.permisos) : S.permisos;
@@ -2607,23 +2836,38 @@ async function formPermiso({ id = null, emp = null } = {}) {
   const activos = S.empleados.filter(e => e.Estado !== 'Inactivo' || e.ID === p.EmpleadoID).sort(ordenarNombre);
   const empExp = S.exp?.empleado.ID;
   const volver = empExp ? (() => verExpediente(empExp, 'permisos')) : null;
+  const cat = S.sesion.catalogos;
+  const remuneraciones = cat.remuneracionesPermiso || ['Remunerado', 'No remunerado', CON_HORAS_POR_RECUPERAR];
+  const horasRec = p.Remunerado === CON_HORAS_POR_RECUPERAR && p.MinRecuperar !== '' && p.MinRecuperar !== undefined ? String(Math.round(num(p.MinRecuperar) / 60 * 100) / 100) : '';
   abrirModal({
     titulo: id ? 'Editar permiso' : 'Registrar permiso o vacaciones',
     volver,
     cuerpo: `<form id="f-permiso" class="grid sm:grid-cols-2 gap-4">
       <input type="hidden" name="ID" value="${esc(p.ID || '')}">
       <div class="sm:col-span-2"><label class="etiqueta">Empleado *</label><select name="EmpleadoID" class="campo" required>${opciones(activos.map(e => ({ v: e.ID, t: `${nombreCompleto(e)} · ${e.Departamento}` })), p.EmpleadoID, 'Selecciona…')}</select></div>
-      <div><label class="etiqueta">Tipo *</label><select name="Tipo" class="campo" required>${opciones(S.sesion.catalogos.tiposPermiso, p.Tipo)}</select></div>
-      <div><label class="etiqueta">Estado *</label><select name="Estado" class="campo" required>${opciones(S.sesion.catalogos.estadosPermiso, p.Estado)}</select></div>
-      <div><label class="etiqueta">Desde *</label><input name="FechaInicio" type="date" class="campo" required value="${esc(p.FechaInicio)}"></div>
-      <div><label class="etiqueta">Hasta *</label><input name="FechaFin" type="date" class="campo" required value="${esc(p.FechaFin)}"></div>
-      <div><label class="etiqueta">Días (hábiles)</label><input name="Dias" type="number" min="0" step="0.5" class="campo" value="${esc(p.Dias || '')}"><p class="text-xs text-slate-400 mt-1">Se calcula solo; puedes ajustarlo.</p></div>
+      <div><label class="etiqueta">Tipo *</label><select name="Tipo" class="campo" required>${opciones(cat.tiposPermiso, p.Tipo)}</select></div>
+      <div><label class="etiqueta">Estado *</label><select name="Estado" class="campo" required>${opciones(cat.estadosPermiso, p.Estado)}</select></div>
+      <div><label class="etiqueta">Duración *</label><select name="Duracion" class="campo">${opciones(cat.duracionesPermiso || DURACIONES_PERMISO, duracionDe(p))}</select>
+        <p id="per-dur-ayuda" class="text-xs text-slate-400 mt-1"></p></div>
+      <div id="per-horas" class="grid grid-cols-2 gap-3 hidden">
+        <div><label class="etiqueta">Desde la hora *</label><input name="HoraDesde" type="time" class="campo" value="${esc(String(p.HoraDesde || '').slice(0, 5))}"></div>
+        <div><label class="etiqueta">Hasta la hora *</label><input name="HoraHasta" type="time" class="campo" value="${esc(String(p.HoraHasta || '').slice(0, 5))}"></div>
+      </div>
+      <div><label id="per-ini-etq" class="etiqueta">Desde *</label><input name="FechaInicio" type="date" class="campo" required value="${esc(p.FechaInicio)}"></div>
+      <div id="per-fin-caja"><label class="etiqueta">Hasta *</label><input name="FechaFin" type="date" class="campo" required value="${esc(p.FechaFin)}"></div>
+      <div id="per-dias-caja"><label class="etiqueta">Días (hábiles)</label><input name="Dias" type="number" min="0" step="0.5" class="campo" value="${esc(p.Dias || '')}"><p class="text-xs text-slate-400 mt-1">Se calcula solo; puedes ajustarlo.</p></div>
       <div id="per-saldo" class="text-xs text-slate-500 self-center"></div>
+      <div><label class="etiqueta">Remunerado</label><select name="Remunerado" class="campo">${opciones(remuneraciones, p.Remunerado || '', 'Sin indicar')}</select>
+        <p class="text-xs text-slate-400 mt-1">Solo lo ven RRHH y Dirección; el empleado no.</p></div>
+      <div id="per-rec-caja" class="hidden"><label class="etiqueta">Horas por recuperar</label><input name="HorasRecuperar" type="number" min="0" step="0.25" class="campo" value="${esc(horasRec)}">
+        <p id="per-rec-ayuda" class="text-xs text-slate-400 mt-1"></p></div>
       <div class="sm:col-span-2"><label class="etiqueta">Observación</label><textarea name="Observacion" rows="2" class="campo" placeholder="Ej.: Reposo según certificado médico N.º…">${esc(p.Observacion || '')}</textarea></div>
     </form>`,
     pie: `<button data-acc="cancelar-modal" class="btn-sec">Cancelar</button><button data-acc="guardar-permiso" class="btn-primario"><i data-lucide="check" class="w-4 h-4"></i>Guardar</button>`
   });
   const form = $('#f-permiso');
+  // Las horas escritas solo cuentan en "Por horas": Mañana y Tarde usan siempre las horas de Ajustes
+  const borrador = () => { const porHoras = form.Duracion.value === 'Por horas'; return { FechaInicio: form.FechaInicio.value, FechaFin: form.FechaFin.value, Duracion: form.Duracion.value, HoraDesde: porHoras ? form.HoraDesde.value : '', HoraHasta: porHoras ? form.HoraHasta.value : '' }; };
   const recalcular = (cambioFechas) => {
     const ini = form.FechaInicio.value, fin = form.FechaFin.value;
     if (cambioFechas && ini && fin && fin >= ini) {
@@ -2633,19 +2877,50 @@ async function formPermiso({ id = null, emp = null } = {}) {
     const e = empPorId(form.EmpleadoID.value);
     const v = e ? saldoVacaciones(e) : null;
     $('#per-saldo').innerHTML = v && form.Tipo.value === 'Vacaciones' ? `Saldo actual de vacaciones: <b>${v.pendientes}</b> días pendientes.` : '';
+    const conHoras = form.Remunerado.value === CON_HORAS_POR_RECUPERAR;
+    $('#per-rec-caja').classList.toggle('hidden', !conHoras);
+    $('#per-rec-ayuda').textContent = conHoras ? `Vacío = automático (${textoMin(minutosPermiso(borrador()))}). Puedes escribir otra cantidad.` : '';
   };
-  form.FechaInicio.addEventListener('change', () => { if (form.FechaFin.value < form.FechaInicio.value) form.FechaFin.value = form.FechaInicio.value; recalcular(true); });
-  form.FechaFin.addEventListener('change', () => recalcular(true));
+  const duracion = () => {
+    const vac = form.Tipo.value === 'Vacaciones';
+    if (vac) form.Duracion.value = DURACION_COMPLETA;
+    [...form.Duracion.options].forEach(o => { o.disabled = vac && o.value !== DURACION_COMPLETA; });
+    const d = form.Duracion.value, parcial = d !== DURACION_COMPLETA, h = horasPermiso();
+    if (parcial) form.FechaFin.value = form.FechaInicio.value;
+    $('#per-fin-caja').classList.toggle('hidden', parcial);
+    $('#per-dias-caja').classList.toggle('hidden', parcial);
+    $('#per-horas').classList.toggle('hidden', d !== 'Por horas');
+    form.HoraDesde.required = form.HoraHasta.required = d === 'Por horas';
+    $('#per-ini-etq').textContent = parcial ? 'Fecha *' : 'Desde *';
+    const w = ventanaPermiso(borrador());
+    $('#per-dur-ayuda').textContent = vac ? 'Las vacaciones son siempre por días completos.'
+      : d === 'Mañana' ? `De ${h.manana.desde} a ${h.manana.hasta}.` : d === 'Tarde' ? `De ${h.tarde.desde} a ${h.tarde.hasta}.`
+        : d === 'Por horas' && w ? `${textoMin(minutosPermiso(borrador()))} (sin contar el almuerzo de 12:00 a 13:00).` : '';
+    recalcular(false);
+  };
+  // Si cambian las fechas o el horario, las horas por recuperar vuelven a "automático".
+  const autoRecuperar = () => { form.HorasRecuperar.value = ''; };
+  form.FechaInicio.addEventListener('change', () => { if (form.FechaFin.value < form.FechaInicio.value || form.Duracion.value !== DURACION_COMPLETA) form.FechaFin.value = form.FechaInicio.value; autoRecuperar(); recalcular(true); duracion(); });
+  form.FechaFin.addEventListener('change', () => { autoRecuperar(); recalcular(true); });
   form.EmpleadoID.addEventListener('change', () => recalcular(false));
+  ['Duracion', 'HoraDesde', 'HoraHasta'].forEach(n => form[n].addEventListener('change', () => { autoRecuperar(); duracion(); }));
+  form.Remunerado.addEventListener('change', () => recalcular(false));
   const otro = () => { form.Observacion.required = form.Tipo.value === TIPO_OTRO; form.Observacion.placeholder = form.Tipo.value === TIPO_OTRO ? 'Obligatorio: explica el motivo del permiso.' : 'Ej.: Reposo según certificado médico N.º…'; };
-  form.Tipo.addEventListener('change', () => { recalcular(false); otro(); });
-  recalcular(!id); otro();
+  form.Tipo.addEventListener('change', () => { recalcular(false); otro(); duracion(); });
+  recalcular(!id); otro(); duracion();
 }
 
+/** Envía el permiso al servidor. Las horas por recuperar se escriben en horas y viajan en minutos. */
 async function guardarPermiso() {
   const form = $('#f-permiso');
   if (!form.reportValidity()) return;
   const datos = datosFormulario(form);
+  if (!datos.Duracion) datos.Duracion = DURACION_COMPLETA;
+  if (datos.Duracion !== DURACION_COMPLETA) { datos.FechaFin = datos.FechaInicio; datos.Dias = ''; }
+  if (datos.Duracion !== 'Por horas') { datos.HoraDesde = ''; datos.HoraHasta = ''; }
+  if (datos.Duracion === 'Por horas' && datos.HoraHasta <= datos.HoraDesde) return toast('La hora "hasta" debe ser posterior a la hora "desde".', 'aviso');
+  datos.MinRecuperar = datos.HorasRecuperar === '' || datos.HorasRecuperar === undefined ? '' : Math.round(num(datos.HorasRecuperar) * 60);
+  delete datos.HorasRecuperar;
   try {
     await api('guardarPermiso', { permiso: datos }, { texto: 'Guardando permiso…' });
     toast('Permiso guardado.', 'ok');
@@ -2662,7 +2937,8 @@ async function cambiarEstadoPermiso(id, estado) {
   const quien = nombreCompleto(empPorId(p.EmpleadoID));
   let comentario = '';
   if (estado === 'Aprobado') {
-    if (!await dialogo({ titulo: `¿Aprobar ${p.Tipo.toLowerCase()}?`, mensaje: `${quien} · del ${fmtFecha(p.FechaInicio)} al ${fmtFecha(p.FechaFin)} (${p.Dias} día(s)). Se le avisará por correo.`, boton: 'Aprobar' })) return;
+    const cuando = esParcial(p) ? `el ${fmtFecha(p.FechaInicio)} · ${textoDuracion(p)}` : `del ${fmtFecha(p.FechaInicio)} al ${fmtFecha(p.FechaFin)} (${p.Dias} día(s))`;
+    if (!await dialogo({ titulo: `¿Aprobar ${p.Tipo.toLowerCase()}?`, mensaje: `${quien} · ${cuando}. Se le avisará por correo. Si es remunerado, indícalo después con el lápiz (Editar).`, boton: 'Aprobar' })) return;
   } else {
     comentario = await dialogo({ titulo: 'Rechazar solicitud', mensaje: `${quien} verá este motivo en su celular y en su correo.`, boton: 'Rechazar', peligro: true, conTexto: true, placeholder: 'Ej.: Esa semana hay entrega importante; propón otra fecha.' });
     if (!comentario) return;
@@ -2744,7 +3020,7 @@ async function formEvaluacion(emp = null) {
       ${GRUPOS_EVAL().map(g => `<div class="tarjeta p-4 space-y-4"><p class="text-xs font-bold uppercase tracking-wide text-marca-700">${g}</p>
         ${CRITERIOS.filter(c => c.g === g).map(c => `<div data-fila="${c.k}">
           <div class="flex justify-between items-center gap-2 mb-1"><label class="etiqueta mb-0">${c.t}</label>
-            <div class="flex items-center gap-2">${c.k === 'Puntualidad' ? '<button type="button" data-acc="calc-puntualidad" class="text-xs font-semibold text-marca-700 hover:underline">Calcular desde asistencia</button>' : ''}
+            <div class="flex items-center gap-2">${c.k === 'Puntualidad' ? '<button type="button" data-acc="calc-puntualidad" class="text-xs font-semibold text-marca-700 hover:underline">Calcular desde asistencia</button>' : ''}${c.k === 'Responsabilidad' ? '<button type="button" data-acc="calc-responsabilidad" class="text-xs font-semibold text-marca-700 hover:underline">Calcular desde asistencia y tareas</button>' : ''}
             <label class="flex items-center gap-1 text-[11px] text-slate-500 whitespace-nowrap"><input type="checkbox" data-na="${c.k}" class="h-3.5 w-3.5"> No aplica</label>
             <input name="${c.k}" type="number" min="0" max="100" required class="campo w-20 py-1.5 text-right font-bold" value="80" data-criterio></div></div>
           <input type="range" min="0" max="100" value="80" class="w-full accent-[#C10866]" data-rango="${c.k}"></div>`).join('')}</div>`).join('')}
@@ -2788,6 +3064,31 @@ async function calcularPuntualidad() {
     $('[data-rango="Puntualidad"]', form).value = valor;
     form.Puntualidad.dispatchEvent(new Event('input'));
     toast(`Puntualidad ${fmtPct(r.pctPuntualidad)} · Asistencia ${fmtPct(r.pctAsistencia)} → puntaje ${valor} (70% puntualidad + 30% asistencia).`, 'info', 7000);
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+/** Cuántas veces y cuántos puntos: "2 faltas (−20)". Vacío si no hubo ninguna. */
+function textoDescuento(n, pts, uno, varios) {
+  return n ? `${n} ${n === 1 ? uno : varios} (−${fmtNum(n * pts)})` : '';
+}
+
+/**
+ * v4.3: "Responsabilidad y compromiso" sugerida por el servidor: 100 menos los puntos de Ajustes por cada
+ * falta injustificada, olvido de marcaje y tarea tarde del mes. RRHH puede moverla a mano después.
+ */
+async function calcularResponsabilidad() {
+  const form = $('#f-eval');
+  const id = form.EmpleadoID.value, per = form.Periodo.value;
+  if (!id || !per) return toast('Selecciona el empleado y el período primero.', 'aviso');
+  if (form.Responsabilidad.disabled) return toast('Quita "No aplica" de Responsabilidad y compromiso para calcularla.', 'aviso');
+  try {
+    const r = await api('calcularResponsabilidad', { empleadoId: id, periodo: per }, { texto: 'Calculando responsabilidad…' });
+    form.Responsabilidad.value = r.puntaje;
+    $('[data-rango="Responsabilidad"]', form).value = r.puntaje;
+    form.Responsabilidad.dispatchEvent(new Event('input'));
+    const partes = [textoDescuento(r.faltas.length, r.puntos.falta, 'falta', 'faltas'), textoDescuento(r.olvidos.length, r.puntos.olvido, 'olvido de marcaje', 'olvidos de marcaje'),
+      textoDescuento(r.tareas.length, r.puntos.tarea, 'tarea tarde', 'tareas tarde')].filter(Boolean);
+    toast(partes.length ? `${partes.join(' · ')} → ${r.puntaje}` : 'Sin faltas, olvidos de marcaje ni tareas tarde en el mes → 100', 'info', 8000);
   } catch (e) { toast(e.message, 'error'); }
 }
 
@@ -3018,7 +3319,7 @@ async function cargarMisPermisos() {
         <div class="flex items-center justify-between gap-3">
           <div class="min-w-0">
             <p class="text-sm font-semibold text-slate-800">${esc(x.Tipo)}</p>
-            <p class="text-xs text-slate-500">${esc(fmtFecha(x.FechaInicio))}${x.FechaFin !== x.FechaInicio ? ' → ' + esc(fmtFecha(x.FechaFin)) : ''} · ${esc(x.Dias)} día(s)${x.TieneSoporte ? ' · 📎' : ''}</p>
+            <p class="text-xs text-slate-500">${esc(fmtFecha(x.FechaInicio))}${x.FechaFin !== x.FechaInicio ? ' → ' + esc(fmtFecha(x.FechaFin)) : ''} · ${esParcial(x) ? esc(textoDuracion(x)) : esc(x.Dias) + ' día(s)'}${x.TieneSoporte ? ' · 📎' : ''}</p>
           </div>
           <div class="flex items-center gap-1 shrink-0">${insigniaEstado(x.Estado)}${x.Estado === 'Pendiente' ? `<button data-acc="anular-permiso" data-id="${esc(x.ID)}" class="btn-fantasma btn-sm text-rose-600" title="Anular solicitud"><i data-lucide="x" class="w-4 h-4"></i></button>` : ''}</div>
         </div>
@@ -3036,9 +3337,15 @@ function formSolicitarPermiso() {
     ancho: 'sm:max-w-lg',
     cuerpo: `<form id="f-mi-permiso" class="space-y-4">
       <div><label class="etiqueta">Tipo *</label><select name="tipo" class="campo" required>${opciones(s.tiposPermiso || [], 'Vacaciones')}</select></div>
+      <div><label class="etiqueta">Duración *</label><select name="duracion" class="campo">${opciones(s.duracionesPermiso || DURACIONES_PERMISO, DURACION_COMPLETA)}</select>
+        <p id="mp-dur-ayuda" class="text-xs text-slate-400 mt-1"></p></div>
       <div class="grid grid-cols-2 gap-3">
-        <div><label class="etiqueta">Desde *</label><input name="desde" type="date" class="campo" required min="${min}" max="${max}" value="${ini}"></div>
-        <div><label class="etiqueta">Hasta *</label><input name="hasta" type="date" class="campo" required min="${min}" max="${max}" value="${ini}"></div>
+        <div><label id="mp-desde-etq" class="etiqueta">Desde *</label><input name="desde" type="date" class="campo" required min="${min}" max="${max}" value="${ini}"></div>
+        <div id="mp-hasta-caja"><label class="etiqueta">Hasta *</label><input name="hasta" type="date" class="campo" required min="${min}" max="${max}" value="${ini}"></div>
+      </div>
+      <div id="mp-horas" class="grid grid-cols-2 gap-3 hidden">
+        <div><label class="etiqueta">Desde la hora *</label><input name="horaDesde" type="time" class="campo" value="08:00"></div>
+        <div><label class="etiqueta">Hasta la hora *</label><input name="horaHasta" type="time" class="campo" value="10:00"></div>
       </div>
       <div id="mp-resumen" class="rounded-xl bg-navy-50 text-navy-900 px-4 py-3 text-sm"></div>
       <div><label id="mp-obs-etq" class="etiqueta">Observación</label><textarea name="observacion" rows="2" maxlength="500" class="campo" placeholder="Ej.: Viaje familiar / Cita médica en el ambulatorio…"></textarea></div>
@@ -3051,7 +3358,31 @@ function formSolicitarPermiso() {
   });
   const f = $('#f-mi-permiso');
   const resumen = () => {
+    // v4.3: las vacaciones son por días completos; medio día o por horas es de un solo día
+    const vac = f.tipo.value === 'Vacaciones';
+    if (vac) f.duracion.value = DURACION_COMPLETA;
+    [...f.duracion.options].forEach(o => { o.disabled = vac && o.value !== DURACION_COMPLETA; });
+    const d = f.duracion.value, parcial = d !== DURACION_COMPLETA, h = horasPermiso();
+    if (parcial) f.hasta.value = f.desde.value;
+    $('#mp-hasta-caja').classList.toggle('hidden', parcial);
+    $('#mp-horas').classList.toggle('hidden', d !== 'Por horas');
+    f.horaDesde.required = f.horaHasta.required = d === 'Por horas';
+    $('#mp-desde-etq').textContent = parcial ? 'Fecha *' : 'Desde *';
+    $('#mp-dur-ayuda').textContent = vac ? 'Las vacaciones son siempre por días completos.'
+      : d === 'Mañana' ? `De ${h.manana.desde} a ${h.manana.hasta}.` : d === 'Tarde' ? `De ${h.tarde.desde} a ${h.tarde.hasta}.` : '';
     if (f.hasta.value && f.desde.value && f.hasta.value < f.desde.value) f.hasta.value = f.desde.value;
+    if (parcial) {
+      const porHoras = d === 'Por horas';   // Mañana y Tarde usan las horas de Ajustes, no las del campo oculto
+      const borr = { FechaInicio: f.desde.value, FechaFin: f.desde.value, Duracion: d, HoraDesde: porHoras ? f.horaDesde.value : '', HoraHasta: porHoras ? f.horaHasta.value : '' };
+      const lab = f.desde.value && s.diasLaborables.includes(diaSemana(f.desde.value));
+      $('#mp-resumen').innerHTML = !lab ? '<span class="text-rose-600">Ese día no es laborable.</span>'
+        : d === 'Por horas' && !(f.horaHasta.value > f.horaDesde.value) ? '<span class="text-rose-600">La hora "hasta" debe ser posterior a la hora "desde".</span>'
+          : `<b>${esc(textoMin(minutosPermiso(borr)))}</b> de permiso${d === 'Por horas' ? ' (sin contar el almuerzo de 12:00 a 13:00)' : ''}.`;
+      const otro = f.tipo.value === TIPO_OTRO;
+      f.observacion.required = otro;
+      $('#mp-obs-etq').textContent = otro ? 'Motivo *' : 'Observación';
+      return;
+    }
     const dias = f.desde.value && f.hasta.value ? rangoFechas(f.desde.value, f.hasta.value).filter(x => s.diasLaborables.includes(diaSemana(x))).length : 0;
     let txt = `<b>${dias}</b> día${dias === 1 ? '' : 's'} hábil${dias === 1 ? '' : 'es'}`;
     if (f.tipo.value === 'Vacaciones' && v) {
@@ -3063,14 +3394,19 @@ function formSolicitarPermiso() {
     f.observacion.required = otro;
     $('#mp-obs-etq').textContent = otro ? 'Motivo *' : 'Observación';
   };
-  ['tipo', 'desde', 'hasta'].forEach(n => f[n].addEventListener('change', resumen));
+  ['tipo', 'duracion', 'desde', 'hasta', 'horaDesde', 'horaHasta'].forEach(n => f[n].addEventListener('change', resumen));
   resumen();
 }
 
 async function enviarSolicitudPermiso() {
   const f = $('#f-mi-permiso');
   if (!f.reportValidity()) return;
-  const d = { tipo: f.tipo.value, desde: f.desde.value, hasta: f.hasta.value, observacion: f.observacion.value.trim() };
+  const d = { tipo: f.tipo.value, desde: f.desde.value, hasta: f.hasta.value, observacion: f.observacion.value.trim(), duracion: f.duracion.value || DURACION_COMPLETA };
+  if (d.duracion !== DURACION_COMPLETA) d.hasta = d.desde;
+  if (d.duracion === 'Por horas') {
+    d.horaDesde = f.horaDesde.value; d.horaHasta = f.horaHasta.value;
+    if (!(d.horaHasta > d.horaDesde)) return toast('La hora "hasta" debe ser posterior a la hora "desde".', 'aviso');
+  }
   try {
     cargando(true, 'Preparando soporte…');
     try { d.archivo = await archivoParaEnviar(f.archivo.files[0]); } finally { cargando(false); }
@@ -3109,11 +3445,13 @@ async function pintarEmpleadoMesDash() {
   const emps = empleadosDelPeriodo(desde, hasta, '', '').filter(e => e.Estado !== 'Inactivo');
   const k = calcularKPIs(emps, asis, S.permisos, S.evaluaciones, desde, hasta);
   if (!S.ped) await cargarPedidos();
+  const prodServidor = await produccionDelMes(desde, hasta);   // v4.3: con encuestas de clientes (null si el servidor es viejo)
   const fmla = $('#dash-mes-formula'); if (fmla) fmla.textContent = textoFormulaMes();
   const prodDep = {};
   const conMarcajes = k.filas.filter(r => r.asistidos > 0 && r.esperados > 0).map(r => {
     const dep = r.e.Departamento || '';
-    if (!(dep in prodDep)) prodDep[dep] = produccionDe({ dep }, desde, hasta);
+    if (!(dep in prodDep)) prodDep[dep] = prodServidor ? (prodServidor[normalizar(dep)] || { aprobadas: 0, rechazos: 0, perdidas: 0, buenas: 0, malas: 0, puntaje: null })
+      : produccionDe({ dep }, desde, hasta);
     const prod = prodDep[dep];
     return Object.assign({ puntaje: puntajeMes(r, prod.puntaje), prod }, r);
   });
@@ -3141,7 +3479,7 @@ async function pintarEmpleadoMesDash() {
         ${avatarHTML(r.e.FotoMini, nombreCompleto(r.e))}
         <div class="flex-1 min-w-0">
           <button data-acc="ver-expediente" data-id="${esc(r.e.ID)}" class="block font-semibold text-slate-800 hover:text-marca-700 truncate text-left">${esc(nombreCompleto(r.e))}</button>
-          <p class="text-xs text-slate-500 truncate">${esc(r.e.Departamento)} · puntualidad ${fmtPct(r.pctPuntualidad)} · asistencia ${fmtPct(r.pctAsistencia)}${r.evalProm !== null ? ` · desempeño ${fmtNum(r.evalProm)}` : ''}${r.prod && r.prod.puntaje !== null ? ` · producción del dpto. ${fmtNum(r.prod.puntaje)}` : ''}</p>
+          <p class="text-xs text-slate-500 truncate">${esc(r.e.Departamento)} · puntualidad ${fmtPct(r.pctPuntualidad)} · asistencia ${fmtPct(r.pctAsistencia)}${r.evalProm !== null ? ` · desempeño ${fmtNum(r.evalProm)}` : ''}${r.prod && r.prod.puntaje !== null ? ` · producción del dpto. ${fmtNum(r.prod.puntaje)}${textoClientes(r.prod)}` : ''}</p>
         </div>
         <span class="text-lg font-extrabold tabular-nums ${colorPuntaje(r.puntaje)}">${fmtNum(r.puntaje)}</span>
         <button data-acc="reconocer" data-id="${esc(r.e.ID)}" data-puntaje="${r.puntaje.toFixed(1)}" class="btn btn-sm bg-oro-400 text-navy-950 hover:bg-oro-300 solo-rrhh no-print">Reconocer</button>
@@ -3224,26 +3562,31 @@ async function generarReporte() {
     const idx = new Map(asis.filter(a => a.EmpleadoID === e.ID).map(a => [a.Fecha, a]));
     const lab = S.sesion.diasLaborables;
     const perms = S.permisos.filter(p => p.EmpleadoID === e.ID && p.Estado === 'Aprobado');
+    const parcialDe = f => perms.find(p => esParcial(p) && p.FechaInicio <= f && p.FechaFin >= f);   // v4.3
     const filas = rangoFechas(desde, hasta).map(f => {
       const a = idx.get(f), laborable = lab.includes(diaSemana(f));
-      const pe = perms.find(p => p.FechaInicio <= f && p.FechaFin >= f);
+      const pe = perms.find(p => !esParcial(p) && p.FechaInicio <= f && p.FechaFin >= f);
+      const pp = parcialDe(f);
       let obs = '', cls = '';
-      if (a) obs = esManual(a) ? 'Manual · ' + (a.Justificativo || 'registro de RRHH') : (!a.Salida && f < hoy ? 'Sin salida' : '');
-      else if (pe) obs = pe.Tipo;
+      if (a) {
+        obs = esManual(a) ? 'Manual · ' + (a.Justificativo || 'registro de RRHH') : (!a.Salida && f < hoy ? 'Sin salida' : '');
+        if (pp) obs = [obs, `${pp.Tipo} (${duracionDe(pp).toLowerCase()})`].filter(Boolean).join(' · ');
+      } else if (pe) obs = pe.Tipo;
       else if (!laborable) { obs = 'No laborable'; cls = 'text-slate-400'; }
       else if ((e.FechaIngreso && f < e.FechaIngreso) || (e.FechaEgreso && f > e.FechaEgreso)) { obs = 'Fuera de contrato'; cls = 'text-slate-400'; }
       else if (r.fechasAusente.includes(f)) obs = 'AUSENTE';
+      if (!a && pp && obs === 'AUSENTE') obs = `AUSENTE (tenía ${pp.Tipo.toLowerCase()} solo de ${duracionDe(pp).toLowerCase()})`;
       else if (f === hoy) obs = 'Jornada en curso';
       return `<tr class="${cls}"><td class="cap1">${esc(fmtFechaCorta(f))}</td><td>${a ? fmtHora(a.Entrada) : '—'}</td><td>${a ? fmtHora(a.Salida) : '—'}</td>
         <td class="text-right">${a && a.MinTrabajados ? fmtMin(a.MinTrabajados) : '—'}</td><td class="text-right">${a && num(a.MinRetraso) > 0 ? fmtMin(a.MinRetraso) : '—'}</td>
-        <td class="text-right">${a && num(a.MinExtra) > 0 ? fmtMin(a.MinExtra) : '—'}</td><td class="${obs === 'AUSENTE' ? 'text-rose-600 font-bold' : ''}">${esc(obs)}</td></tr>`;
+        <td class="text-right">${a && num(a.MinExtra) > 0 ? fmtMin(a.MinExtra) : '—'}</td><td class="${obs.startsWith('AUSENTE') ? 'text-rose-600 font-bold' : ''}">${esc(obs)}</td></tr>`;
     }).join('');
     cont.innerHTML = `${encabezado('Reporte individual de asistencia', mesTxt)}
       <div class="grid sm:grid-cols-4 gap-x-6 gap-y-1 text-sm mb-5">
         <p><span class="text-slate-500">Empleado:</span> <b>${esc(nombreCompleto(e))}</b></p><p><span class="text-slate-500">Cédula:</span> ${esc(e.Cedula)}</p>
         <p><span class="text-slate-500">Departamento:</span> ${esc(e.Departamento)}</p><p><span class="text-slate-500">Cargo:</span> ${esc(e.Cargo || '—')}</p></div>
       <div class="grid grid-cols-3 sm:grid-cols-6 gap-2 mb-5">
-        ${chip('Asistidas', `${r.asistidos}<span class="text-xs text-slate-400"> / ${Math.max(0, r.esperados - r.justificados)}</span>`)}${chip('Ausencias', r.ausencias, r.ausencias ? 'text-rose-600' : 'text-slate-900')}
+        ${chip('Asistidas', `${r.asistidosLab}<span class="text-xs text-slate-400"> / ${r.laborables}</span>`)}${chip('Ausencias', r.ausencias, r.ausencias ? 'text-rose-600' : 'text-slate-900')}
         ${chip('Justificadas', r.justificados)}${chip('Retrasos', `${r.tardes} <span class="text-xs text-slate-400">(${fmtMin(r.minRetraso)})</span>`)}
         ${chip('Horas trabajadas', fmtHoras(r.minTrabajados))}${chip('Horas extra', fmtHoras(r.minExtra))}</div>
       <table class="rep-tabla"><thead><tr><th>Fecha</th><th>Entrada</th><th>Salida</th><th class="text-right">Trabajado</th><th class="text-right">Retraso</th><th class="text-right">Extra</th><th>Observación</th></tr></thead><tbody>${filas}</tbody>
@@ -3253,7 +3596,7 @@ async function generarReporte() {
     const emps = empleadosDelPeriodo(desde, hasta, depto, '').sort((a, b) => (a.Departamento || '').localeCompare(b.Departamento || '', 'es') || ordenarNombre(a, b));
     const k = calcularKPIs(emps, asis, S.permisos, S.evaluaciones, desde, hasta), t = k.tot;
     const filas = k.filas.map(r => `<tr><td><b>${esc(nombreCompleto(r.e))}</b><span class="block text-[10px] text-slate-400">C.I. ${esc(r.e.Cedula)}</span></td><td>${esc(r.e.Departamento)}</td>
-      <td class="text-right">${r.asistidos}/${Math.max(0, r.esperados - r.justificados)}</td><td class="text-right ${r.ausencias ? 'text-rose-600 font-bold' : ''}">${r.ausencias}</td><td class="text-right">${r.justificados}</td>
+      <td class="text-right">${r.asistidosLab}/${r.laborables}</td><td class="text-right ${r.ausencias ? 'text-rose-600 font-bold' : ''}">${r.ausencias}</td><td class="text-right">${r.justificados}</td>
       <td class="text-right">${r.tardes}</td><td class="text-right">${fmtHoras(r.minRetraso)}</td><td class="text-right">${fmtHoras(r.minTrabajados)}</td><td class="text-right">${fmtHoras(r.minExtra)}</td>
       <td class="text-right">${fmtPct(r.pctPuntualidad)}</td><td class="text-right">${fmtPct(r.pctAsistencia)}</td></tr>`).join('');
     cont.innerHTML = `${encabezado('Reporte general de asistencia', mesTxt + (depto ? ' · ' + depto : ''))}
@@ -3263,7 +3606,7 @@ async function generarReporte() {
       <table class="rep-tabla"><thead><tr><th>Empleado</th><th>Departamento</th><th class="text-right">Asistidas</th><th class="text-right">Ausencias</th><th class="text-right">Justif.</th>
         <th class="text-right">Retrasos</th><th class="text-right">H. retraso</th><th class="text-right">H. trabajadas</th><th class="text-right">H. extra</th><th class="text-right">Puntualidad</th><th class="text-right">Asistencia</th></tr></thead>
         <tbody>${filas || '<tr><td colspan="11" class="text-center text-slate-400">Sin empleados.</td></tr>'}</tbody>
-        <tfoot><tr><td colspan="2">Totales</td><td class="text-right">${t.asistidosLab}/${Math.max(0, t.esperados - t.justificados)}</td><td class="text-right">${t.ausencias}</td><td class="text-right">${t.justificados}</td><td class="text-right">${t.tardes}</td>
+        <tfoot><tr><td colspan="2">Totales</td><td class="text-right">${t.asistidosLab}/${t.laborables}</td><td class="text-right">${t.ausencias}</td><td class="text-right">${t.justificados}</td><td class="text-right">${t.tardes}</td>
           <td class="text-right">${fmtHoras(t.minRetraso)}</td><td class="text-right">${fmtHoras(t.minTrabajados)}</td><td class="text-right">${fmtHoras(t.minExtra)}</td><td class="text-right">${fmtPct(t.pctPuntualidad)}</td><td class="text-right">${fmtPct(t.pctAsistencia)}</td></tr></tfoot></table>
       ${pie(['Recursos Humanos', 'Dirección'])}`;
   }
@@ -3442,6 +3785,10 @@ async function cargarAjustes() {
 function pintarAjustes() {
   const { departamentos, config: c, info } = S.ajustes;
   const rr = esRRHH(), dis = rr ? '' : 'disabled';
+  // v4.3: si "Instalar / reparar" aún no creó las horas de permiso, se muestran las de fábrica
+  [['PERMISO_MANANA_DESDE', '07:30'], ['PERMISO_MANANA_HASTA', '12:00'], ['PERMISO_TARDE_DESDE', '13:00'], ['PERMISO_TARDE_HASTA', '17:30'],
+    ['ALMUERZO_DESDE', '12:00'], ['ALMUERZO_HASTA', '13:00'], ['AVISO_ALMUERZO_HORA', '11:55'], ['AVISO_REGRESO_HORA', '12:55']]
+    .forEach(([k, v]) => { if (k in c && !c[k]) c[k] = v; });
   const campo = (k, etq, tipo = 'number', extra = '', ayuda = '') => `<div><label class="etiqueta">${etq}</label>
     <input name="${k}" type="${tipo}" class="campo" value="${esc(c[k])}" ${extra} ${dis}>${ayuda ? `<p class="text-[11px] text-slate-400 mt-1">${ayuda}</p>` : ''}</div>`;
   const interruptor = (k, etq, ayuda) => `<label class="flex items-start gap-3 rounded-xl border border-slate-200 p-3 ${rr ? 'cursor-pointer' : ''}">
@@ -3482,6 +3829,13 @@ function pintarAjustes() {
           ${campo('TOLERANCIA_MIN', 'Tolerancia (minutos)', 'number', 'min="0" max="120" required', 'Minutos de gracia antes de contar retraso.')}
           ${campo('UMBRAL_EXTRA_MIN', 'Mínimo para horas extra (min)', 'number', 'min="0" max="240" required', 'Minutos después de la salida a partir de los cuales cuentan.')}
           ${campo('DIAS_MAX_MARCAJE_MANUAL', 'Días para pedir marcaje manual', 'number', 'min="1" max="60" required', 'Hacia atrás, desde el celular del empleado.')}
+          ${'PERMISO_MANANA_DESDE' in c ? `<div class="sm:col-span-3"><label class="etiqueta">Horas de los permisos de medio día (iguales para todo el personal, también los sábados)</label>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">${campo('PERMISO_MANANA_DESDE', 'Mañana: desde', 'time', 'required')}${campo('PERMISO_MANANA_HASTA', 'Mañana: hasta', 'time', 'required')}${campo('PERMISO_TARDE_DESDE', 'Tarde: desde', 'time', 'required')}${campo('PERMISO_TARDE_HASTA', 'Tarde: hasta', 'time', 'required')}</div></div>` : ''}
+          ${'PERMISO_TOLERANCIA_ACTIVA' in c ? `<div class="sm:col-span-3">${interruptor('PERMISO_TOLERANCIA_ACTIVA', 'Tolerancia al volver de un permiso por horas', 'Ejemplo: permiso hasta las 10:30 y llega a las 10:38 → a tiempo (con la tolerancia de arriba). Apagado: 8 min de retraso.')}</div>` : ''}
+          ${'ALMUERZO_DESDE' in c ? `<div class="sm:col-span-3"><label class="etiqueta">Hora de almuerzo (no laborable: se descuenta sola de las horas trabajadas)</label>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">${campo('ALMUERZO_DESDE', 'Almuerzo: desde', 'time', 'required')}${campo('ALMUERZO_HASTA', 'Almuerzo: hasta', 'time', 'required')}${campo('AVISO_ALMUERZO_HORA', 'Aviso de almuerzo', 'time', 'required')}${campo('AVISO_REGRESO_HORA', 'Aviso de regreso', 'time', 'required')}</div>
+            <p class="text-[11px] text-slate-400 mt-1">${c.ALMUERZO_DESDE_FECHA ? `Se descuenta desde el ${esc(fmtFecha(c.ALMUERZO_DESDE_FECHA))}; los días anteriores no cambian.` : 'Se empieza a descontar al ejecutar "Instalar / reparar".'}</p></div>
+          <div class="sm:col-span-3">${interruptor('AVISO_ALMUERZO_ACTIVO', 'Avisos de la hora de almuerzo en la app', 'Solo a quien marcó entrada y no ha marcado salida. Nunca los domingos ni a quien tiene permiso. Sin correo; Google puede enviarlos con 1 a 5 minutos de diferencia.')}</div>` : ''}
           <div class="sm:col-span-3"><label class="etiqueta">Días laborables</label><div class="flex flex-wrap items-center gap-2">${chips}<span class="rounded-lg border border-dashed border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-400" title="El domingo nunca cuenta como día de asistencia">Dom · no laborable</span></div></div>
           <div class="sm:col-span-3">${interruptor('COMPENSAR_RETRASO', 'Descontar el retraso de las horas extra del mismo día', 'Ejemplo: llegó 20 min tarde y se quedó 60 min más → cuenta 40 min de extra.')}</div>
           ${campo('MONEDA', 'Moneda', 'text', 'maxlength="10" required')}
@@ -3560,7 +3914,7 @@ async function guardarAjustesForm() {
     if (!r.cambios.length) return toast('No había cambios por guardar.', 'info');
     toast(`Ajustes guardados (${r.cambios.length} cambio${r.cambios.length === 1 ? '' : 's'}).`, 'ok');
     S.sesion = await api('sesion', {}, { silencioso: true }); S.sesionT = Date.now();
-    if (r.cambios.some(k => /^(HORA_ENTRADA|HORA_SALIDA|HORA_SALIDA_SABADO|TOLERANCIA_MIN|UMBRAL_EXTRA_MIN|DIAS_LABORABLES|COMPENSAR_RETRASO)$/.test(k))) {
+    if (r.cambios.some(k => /^(HORA_ENTRADA|HORA_SALIDA|HORA_SALIDA_SABADO|TOLERANCIA_MIN|UMBRAL_EXTRA_MIN|DIAS_LABORABLES|COMPENSAR_RETRASO|PERMISO_TOLERANCIA_ACTIVA|ALMUERZO_DESDE|ALMUERZO_HASTA)$/.test(k))) {
       toast('Los marcajes nuevos ya usan estas reglas. Para aplicarlas también a los anteriores, pulsa "Recalcular asistencia".', 'info', 9000);
     }
   } catch (e) { toast(e.message, 'error', 7000); }
@@ -3753,7 +4107,7 @@ function pintarDeptoMesDash(per, filas, desde, hasta) {
       <div class="flex items-center gap-3 rounded-xl p-2.5 ${rec && rec.Departamento === r.d ? 'bg-navy-50' : 'hover:bg-slate-50'}">
         <span class="w-6 text-center font-extrabold ${i === 0 ? 'text-oro-600' : 'text-slate-400'}">${['🥇', '🥈', '🥉'][i] || i + 1}</span>
         <div class="flex-1 min-w-0"><p class="font-semibold text-slate-800 truncate">${esc(r.d)}</p>
-          <p class="text-xs text-slate-500 truncate">${r.n} persona${r.n === 1 ? '' : 's'} evaluada${r.n === 1 ? '' : 's'} · puntualidad ${fmtPct(r.punt)} · asistencia ${fmtPct(r.asis)} · desempeño ${fmtNum(r.ev)}${r.prod && r.prod.puntaje !== null ? ` · producción ${fmtNum(r.prod.puntaje)}${r.prod.rechazos ? ` (${r.prod.rechazos} rechazo${r.prod.rechazos === 1 ? '' : 's'})` : ''}` : ''}</p></div>
+          <p class="text-xs text-slate-500 truncate">${r.n} persona${r.n === 1 ? '' : 's'} evaluada${r.n === 1 ? '' : 's'} · puntualidad ${fmtPct(r.punt)} · asistencia ${fmtPct(r.asis)} · desempeño ${fmtNum(r.ev)}${r.prod && r.prod.puntaje !== null ? ` · producción ${fmtNum(r.prod.puntaje)}${r.prod.rechazos ? ` (${r.prod.rechazos} rechazo${r.prod.rechazos === 1 ? '' : 's'})` : ''}${textoClientes(r.prod)}` : ''}</p></div>
         <span class="text-lg font-extrabold tabular-nums ${colorPuntaje(r.puntaje)}">${fmtNum(r.puntaje)}</span>
         <button data-acc="reconocer-depto" data-depto="${esc(r.d)}" data-puntaje="${r.puntaje.toFixed(1)}" class="btn btn-sm bg-navy-900 text-white hover:bg-navy-950 solo-rrhh no-print">Reconocer</button>
       </div>`).join('')}</div>` : `<p class="text-sm text-slate-400 text-center py-8">${grupos.length ? 'Ningún departamento tiene todavía personas evaluadas este mes.' : 'No hay marcajes en ese mes para calcular el ranking.'}</p>`;
@@ -4892,7 +5246,7 @@ function escucharServiceWorker() {
 const CAT_REGISTRO = {
   'Marcajes': ['PAUSA_REGISTRADA', 'PAUSA_ELIMINADA', 'ENTRADA', 'SALIDA', 'SOLICITUD_MARCAJE', 'SOLICITUD_APROBADA', 'SOLICITUD_RECHAZADA', 'MARCAJE_RECHAZADO', 'MARCAJE_FALLIDO', 'ASISTENCIA_MANUAL', 'ASISTENCIA_MANUAL_LOTE', 'ASISTENCIA_CORREGIDA', 'ASISTENCIA_ELIMINADA'],
   'Empleados y accesos': ['EMPLEADO_CREADO', 'EMPLEADO_EDITADO', 'EMPLEADOS_IMPORTADOS', 'FOTO_ACTUALIZADA', 'SOLICITUD_ACCESO', 'ACCESO_APROBADO', 'ACCESO_RECHAZADO', 'ACCESO_VINCULADO'],
-  'Permisos y vacaciones': ['PERMISO_CREADO', 'PERMISO_EDITADO', 'PERMISO_ELIMINADO', 'PERMISO_SOLICITADO', 'PERMISO_ANULADO', 'PERMISO_APROBADO', 'PERMISO_RECHAZADO'],
+  'Permisos y vacaciones': ['PERMISO_CREADO', 'PERMISO_EDITADO', 'PERMISO_ELIMINADO', 'PERMISO_SOLICITADO', 'PERMISO_ANULADO', 'PERMISO_APROBADO', 'PERMISO_RECHAZADO', 'PERMISO_RECUPERADO', 'PERMISO_RECUPERADO_DESHECHO'],
   'Documentos y manuales': ['DOCUMENTO_LEIDO', 'DOCUMENTO_SUBIDO', 'DOCUMENTO_ELIMINADO', 'MANUAL_SUBIDO', 'MANUAL_ELIMINADO'],
   'Desempeño y reconocimientos': ['EVALUACION_CREADA', 'EVALUACION_EDITADA', 'EVALUACION_ELIMINADA', 'EMPLEADO_DEL_MES', 'EMPLEADO_DEL_MES_QUITADO', 'DEPARTAMENTO_DEL_MES'],
   'Tareas y agenda': ['TAREA_CREADA', 'TAREA_EDITADA', 'TAREA_MOVIDA', 'TAREA_ELIMINADA', 'TAREA_PROPUESTA', 'TAREA_APROBADA', 'TAREA_RECHAZADA', 'TAREA_RETIRADA',
@@ -5134,8 +5488,12 @@ const ACC = {
   'guardar-permiso': () => guardarPermiso(),
   'estado-permiso': d => cambiarEstadoPermiso(d.id, d.estado),
   'borrar-permiso': d => borrarPermiso(d.id),
+  'marcar-recuperado': d => marcarRecuperado(d.id),
+  'planilla-permisos': () => formPlanillaPermisos(),
+  'imprimir-planilla': () => imprimirPlanilla(),
   'nueva-eval': d => formEvaluacion(d.emp || null),
   'calc-puntualidad': () => calcularPuntualidad(),
+  'calc-responsabilidad': () => calcularResponsabilidad(),
   'guardar-eval': () => guardarEvaluacion(),
   'borrar-eval': d => borrarEvaluacion(d.id),
   'marcaje-manual': d => formMarcajeManual(d.id || null),
@@ -5619,6 +5977,8 @@ function accionesPedidoHTML(x) {
   if (x.Estado === 'Listo para entregar' && (creador || rr || s.puedeCrearPedidos)) b.push(btn('mover-pedido', 'Ya avisé al cliente', 'phone', 'btn-primario', 'data-accion="avisado"'));
   if (['Listo para entregar', 'Cliente avisado'].includes(x.Estado) && (creador || rr || s.puedeCrearPedidos)) b.push(btn('mover-pedido', 'Entregado', 'package-check', x.Estado === 'Cliente avisado' ? 'btn-primario' : 'btn-sec', 'data-accion="entregado"'));
   if (PEDIDO_ACTIVO.includes(x.Estado) && (creador || rr)) { b.push(btn('editar-pedido', 'Editar', 'pencil')); b.push(btn('mover-pedido', 'Cancelar', 'ban', 'btn-fantasma text-rose-600', 'data-accion="cancelar"')); }
+  // v4.3: encuesta de satisfacción del cliente (pedido entregado)
+  if (puedeEnviarEncuesta(x)) { b.push(btn('encuesta-cliente-enviar', 'Enviar encuesta', 'message-circle', 'btn-primario')); b.push(btn('encuesta-cliente-copiar', 'Copiar link', 'link')); }
   return b.join('');
 }
 
@@ -5641,6 +6001,7 @@ function tarjetaPedido(x) {
     </button>
     ${x.Estado === 'No autorizado' && x.Motivo ? `<p class="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700"><b>Motivo:</b> ${esc(x.Motivo)}</p>` : ''}
     ${et && et.nota && x.Estado === 'En producción' ? `<p class="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">${esc(et.nota)}</p>` : ''}
+    ${lineaEncuestaCliente(x)}
     <div class="mt-3 flex flex-wrap gap-2 empty:hidden">${S.sesion.rol === 'DIRECCION' ? '' : accionesPedidoHTML(x)}</div>
   </div>`;
 }
@@ -5692,6 +6053,7 @@ function verPedido(id) {
       <div><p class="etiqueta">Etapas y responsables</p><div class="space-y-1.5">${x.Etapas.map((e, i) => `<div class="flex items-center gap-2 text-sm"><span class="etapa-punto ${e.estado === 'Listo' ? 'bg-emerald-500 text-white' : i === x.EtapaActual && x.Estado === 'En producción' ? 'bg-oro-400 text-navy-950' : 'bg-slate-200 text-slate-500'}">${i + 1}</span>
         <b>${esc(e.dep)}</b><span class="text-slate-500">· ${esc(e.estado || 'Pendiente')}${e.fin ? ' el ' + esc(String(e.fin).slice(0, 16)) : ''}</span></div>`).join('')}</div></div>
       ${(x.Errores || []).length ? `<div><p class="etiqueta">Rechazos de RRHH (cuentan como errores del departamento)</p><div class="space-y-1">${x.Errores.map(e => `<p class="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700"><b>${esc(e.dep)}</b> · ${esc(String(e.fecha).slice(0, 16))} · ${esc(e.motivo)}${e.perdida ? ` · <b>Pérdida de material:</b> ${esc(e.detalle)}` : ''}</p>`).join('')}</div></div>` : ''}
+      ${detalleEncuestaCliente(x)}
       <div><p class="etiqueta">Historial</p><div class="space-y-1 text-xs text-slate-600">${x.Historial.slice().reverse().map(h => `<p><span class="text-slate-400">${esc(String(h[0]).slice(0, 16))}</span> · ${esc(h[1])}${rr ? ` <span class="text-slate-400">(${esc(h[2])})</span>` : ''}</p>`).join('')}</div></div>
     </div>`,
     pie: `<div class="flex flex-wrap gap-2 mr-auto">${S.sesion.rol === 'DIRECCION' ? '' : accionesPedidoHTML(x)}</div><button data-acc="cerrar-modal" class="btn-sec">Cerrar</button>`
@@ -6416,11 +6778,11 @@ function mostrarAvisoVersion() {
   const fecha = f.toLocaleDateString('es-VE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'America/Caracas' });
   const hora = f.toLocaleTimeString('es-VE', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Caracas' });
   const novedades = [
-    ['wrench', '¿Falta material? Avísalo desde <b>Trabajo → Me falta material</b> y sigue cómo avanza la compra.'],
-    ['search-check', 'Cada trabajo terminado pasa por una <b>revisión de calidad</b> antes de seguir: menos errores, menos material perdido.'],
-    ['trophy', 'El <b>empleado y el departamento del mes</b> ahora también reconocen el trabajo bien hecho en los pedidos.'],
-    ['timer', 'Puedes <b>consultar tus horas extra</b> desde Trámites.'],
-    ['calendar-check', 'Tu <b>saldo de vacaciones</b> ahora incluye las que ya tomaste antes de la app.']
+    ['clock', 'Pide permisos de <b>medio día</b> (mañana o tarde) o <b>por horas</b> desde tu celular.'],
+    ['utensils', 'De <b>12:00 a 13:00</b> es tu hora de almuerzo: se descuenta sola y la app te avisa al empezar y antes de volver.'],
+    ['package-plus', 'En <b>Me falta material</b> puedes pedir <b>varios materiales</b> en una sola requisición.'],
+    ['smile', 'Al entregar un pedido, el cliente puede <b>calificar a cada departamento</b> con una encuesta corta.'],
+    ['trophy', 'Tu <b>responsabilidad y compromiso</b> se reconoce con tu asistencia, tus marcajes y tus tareas a tiempo.']
   ];
   abrirModal({
     titulo: '🎉 ¡Sumanpek App se actualizó!',
@@ -6502,6 +6864,32 @@ function produccionDe({ email = '', dep = '' }, desde, hasta) {
   });
   const total = aprobadas + rechazos;
   return { aprobadas, rechazos, perdidas, puntaje: total ? Math.max(0, 100 * aprobadas / total - 10 * perdidas) : null };
+}
+
+/**
+ * v4.3: producción por departamento calculada en el servidor (incluye las encuestas de clientes).
+ * Devuelve { departamento normalizado: datos } o null si el servidor todavía no la tiene (se usa produccionDe).
+ */
+async function produccionDelMes(desde, hasta) {
+  const clave = desde + '|' + hasta;
+  S.prodMes = S.prodMes || {};
+  const guardada = S.prodMes[clave];
+  if (guardada && Date.now() - guardada.t < VIDA_DATOS_MS) return guardada.mapa;
+  try {
+    const d = await api('produccionMes', { desde, hasta }, { silencioso: true });
+    const mapa = {};
+    d.departamentos.forEach(g => { mapa[normalizar(g.departamento)] = g; });
+    S.prodMes[clave] = { mapa, t: Date.now() };
+    return mapa;
+  } catch (e) { return null; }
+}
+
+/** Texto corto de las encuestas de clientes en la producción: " · clientes: 2 buenas, 1 mala". */
+function textoClientes(prod) {
+  const partes = [];
+  if (prod.buenas) partes.push(`${prod.buenas} buena${prod.buenas === 1 ? '' : 's'}`);
+  if (prod.malas) partes.push(`${prod.malas} mala${prod.malas === 1 ? '' : 's'}`);
+  return partes.length ? ` · encuestas de clientes: ${partes.join(', ')}` : '';
 }
 
 /* ---------- Vacaciones disfrutadas antes del sistema ---------- */
@@ -6631,8 +7019,10 @@ async function enviarRechazo() {
   } catch (e) { toast(e.message, 'error'); }
 }
 
-/* ---------- "Me falta material" ---------- */
+/* ---------- "Me falta material" (v4.3: requisiciones con varios renglones) ---------- */
 const ESTILO_MATERIAL = { Pendiente: 'bg-amber-100 text-amber-700', 'En compra': 'bg-sky-100 text-sky-700', Resuelto: 'bg-emerald-100 text-emerald-700', Anulada: 'bg-slate-200 text-slate-600' };
+const MATERIAL_ABIERTO = ['Pendiente', 'En compra'];
+const MAX_RENGLONES_MATERIAL = 20;
 
 async function cargarMaterial() {
   try {
@@ -6642,16 +7032,41 @@ async function cargarMaterial() {
   } catch (e) { /* se reintenta al volver a la pestaña */ }
 }
 
-/** Fila de una alerta con sus acciones (compras: En compra / Resuelto; el departamento: anular). */
+/** Renglones de una requisición (las alertas viejas llegan del servidor como un solo renglón). */
+const renglonesMat = a => (a.Renglones && a.Renglones.length ? a.Renglones : [{ material: a.Material, cantidad: a.Cantidad, urgencia: a.Urgencia, estado: a.Estado, nota: a.Nota }]);
+
+/** Botones de un renglón: compras (En compra / Resuelto) y el departamento que lo pidió (anular si sigue pendiente). */
+function botonesRenglon(a, r, i) {
+  if (!MATERIAL_ABIERTO.includes(r.estado)) return '';
+  const gestiona = S.mat?.gestiona, propia = normalizar(a.Departamento) === normalizar(S.sesion.departamento);
+  const b = (estado, txt, cls = 'btn-sec') => `<button data-acc="mover-material" data-id="${esc(a.ID)}" data-renglon="${i}" data-estado="${estado}" class="${cls} btn-sm">${txt}</button>`;
+  return [gestiona && r.estado === 'Pendiente' ? b('En compra', '🛒 En compra') : '', gestiona ? b('Resuelto', '✅ Resuelto', 'btn-primario') : '',
+    (propia || gestiona) && r.estado === 'Pendiente' ? b('Anulada', 'Ya no hace falta', 'btn-fantasma') : ''].join('');
+}
+
+/** Un renglón (material, cantidad, urgencia, estado y nota) con sus botones. */
+function renglonMaterialHTML(a, r, i, conBotones = true) {
+  const acciones = conBotones ? botonesRenglon(a, r, i) : '';
+  return `<div class="py-2 first:pt-0 last:pb-0">
+    <div class="flex items-start justify-between gap-2"><div class="min-w-0">
+      <p class="text-sm font-semibold ${r.estado === 'Anulada' ? 'text-slate-400 line-through' : 'text-slate-800'} envolver">${r.urgencia === 'Urgente' ? '🚨 ' : ''}${esc(r.material)}</p>
+      <p class="text-xs text-slate-500">${r.cantidad ? esc(r.cantidad) : 'Sin cantidad'}${r.nota ? ' · ' + esc(r.nota) : ''}</p></div>
+      <span class="insignia shrink-0 ${ESTILO_MATERIAL[r.estado] || ''}">${esc(r.estado)}</span></div>
+    ${acciones ? `<div class="mt-1.5 flex flex-wrap gap-2">${acciones}</div>` : ''}</div>`;
+}
+
+/** Tarjeta de una requisición en la pestaña Trabajo: número, departamento y sus renglones. */
 function filaMaterial(a) {
-  const gestiona = S.mat?.gestiona, abierta = ['Pendiente', 'En compra'].includes(a.Estado);
-  const propia = normalizar(a.Departamento) === normalizar(S.sesion.departamento);
-  const b = (estado, txt, cls = 'btn-sec') => `<button data-acc="mover-material" data-id="${esc(a.ID)}" data-estado="${estado}" class="${cls} btn-sm">${txt}</button>`;
+  const rs = renglonesMat(a);
+  const abiertos = rs.filter(r => MATERIAL_ABIERTO.includes(r.estado)).length;
+  const todo = S.mat?.gestiona && rs.length > 1 && abiertos > 1
+    ? `<button data-acc="mover-material" data-id="${esc(a.ID)}" data-renglon="" data-estado="Resuelto" class="btn-fantasma btn-sm">✅ Resolver todo</button>` : '';
   return `<div class="px-4 py-3">
-    <div class="flex items-start justify-between gap-2"><div class="min-w-0"><p class="text-xs font-bold text-marca-700">${esc(a.Numero)} · ${esc(a.Departamento)}${a.Urgencia === 'Urgente' ? ' · <span class="text-rose-600">🚨 Urgente</span>' : ''}</p>
-      <p class="text-sm font-semibold text-slate-800">${esc(a.Material)}</p><p class="text-xs text-slate-500">${a.Cantidad ? esc(a.Cantidad) + ' · ' : ''}${esc(String(a.Creado).slice(0, 16))}${a.Nota ? ' · ' + esc(a.Nota) : ''}</p></div>
+    <div class="flex items-start justify-between gap-2 mb-2"><div class="min-w-0"><p class="text-xs font-bold text-marca-700">${esc(a.Numero)} · ${esc(a.Departamento)}${a.Urgencia === 'Urgente' ? ' · <span class="text-rose-600">🚨 Urgente</span>' : ''}</p>
+      <p class="text-xs text-slate-500">${esc(String(a.Creado).slice(0, 16))}${rs.length > 1 ? ` · ${rs.length} materiales` : ''}</p></div>
       <span class="insignia shrink-0 ${ESTILO_MATERIAL[a.Estado] || ''}">${esc(a.Estado)}</span></div>
-    ${abierta ? `<div class="mt-2 flex flex-wrap gap-2 empty:hidden">${gestiona && a.Estado === 'Pendiente' ? b('En compra', '🛒 En compra') : ''}${gestiona ? b('Resuelto', '✅ Resuelto', 'btn-primario') : ''}${(propia || gestiona) && a.Estado === 'Pendiente' ? b('Anulada', 'Ya no hace falta', 'btn-fantasma') : ''}</div>` : ''}</div>`;
+    <div class="rounded-xl border border-slate-100 px-3 py-2 divide-y divide-slate-100">${rs.map((r, i) => renglonMaterialHTML(a, r, i)).join('')}</div>
+    ${todo ? `<div class="mt-2 flex justify-end">${todo}</div>` : ''}</div>`;
 }
 
 /** Tarjeta en la pestaña Trabajo. */
@@ -6659,13 +7074,31 @@ function pintarMaterialEmp() {
   let el = $('#mc-material');
   if (!el) { $('#mc-pedidos').insertAdjacentHTML('afterend', '<div id="mc-material"></div>'); el = $('#mc-material'); }
   if (!S.sesion.empleadoId) { el.innerHTML = ''; return; }
-  const l = (S.mat?.alertas || []).filter(a => S.mat.gestiona || ['Pendiente', 'En compra'].includes(a.Estado) || String(a.Actualizado).slice(0, 10) >= sumarDias(hoyStr(), -7));
+  const l = (S.mat?.alertas || []).filter(a => S.mat.gestiona || MATERIAL_ABIERTO.includes(a.Estado) || String(a.Actualizado).slice(0, 10) >= sumarDias(hoyStr(), -7));
   el.innerHTML = `<div class="tarjeta">
-    <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
-      <div class="min-w-0"><h3 class="titulo-tarjeta">🧰 Material</h3><p class="text-xs text-slate-400">${S.mat?.gestiona ? 'Alertas de los departamentos para compras' : 'Avisa a compras lo que le falta a tu departamento'}</p></div>
-      <button data-acc="nuevo-material" class="btn-primario btn-sm shrink-0"><i data-lucide="plus" class="w-4 h-4"></i>Me falta material</button></div>
+    <div class="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+      <div class="min-w-[11rem] flex-1"><h3 class="titulo-tarjeta">🧰 Material</h3><p class="text-xs text-slate-400">${S.mat?.gestiona ? 'Requisiciones de los departamentos para compras' : 'Avisa a compras lo que le falta a tu departamento'}</p></div>
+      <div class="flex justify-end gap-2 shrink-0 ml-auto">
+        <button data-acc="imprimir-material" class="btn-sec btn-sm" title="Imprimir listado"><i data-lucide="printer" class="w-4 h-4"></i></button>
+        <button data-acc="nuevo-material" class="btn-primario btn-sm"><i data-lucide="plus" class="w-4 h-4"></i>Me falta material</button></div></div>
     <div class="divide-y divide-slate-100">${l.length ? l.slice(0, 15).map(filaMaterial).join('') : '<p class="px-5 py-4 text-sm text-slate-400">Sin alertas de material.</p>'}</div></div>`;
   iconos();
+}
+
+/** Renglón del formulario: qué material, cuánto y qué tan urgente. */
+const filaFormMaterialHTML = () => `<div data-renglon class="rounded-xl border border-slate-200 p-3 space-y-2">
+    <div class="flex items-start gap-2"><span data-num class="etapa-punto bg-navy-900 text-white shrink-0 mt-1.5">1</span>
+      <textarea name="material" rows="2" maxlength="300" class="campo flex-1" placeholder="Ej.: tinta magenta para el plotter"></textarea>
+      <button type="button" data-acc="mat-quitar" class="btn-fantasma btn-sm text-rose-600 shrink-0 mt-1" title="Quitar este material"><i data-lucide="x" class="w-4 h-4"></i></button></div>
+    <div class="grid grid-cols-2 gap-2 pl-9"><input name="cantidad" class="campo" maxlength="60" placeholder="Cantidad (ej.: 2 litros)" aria-label="Cantidad aproximada">
+      <select name="urgencia" class="campo" aria-label="Urgencia"><option>Normal</option><option value="Urgente">🚨 Urgente</option></select></div></div>`;
+
+/** Numera los renglones y oculta "Quitar" cuando queda uno solo. */
+function renumerarMaterial() {
+  const filas = $$('#mat-renglones [data-renglon]');
+  filas.forEach((f, i) => { $('[data-num]', f).textContent = i + 1; $('[data-acc="mat-quitar"]', f).classList.toggle('invisible', filas.length === 1); });
+  const mas = $('[data-acc="mat-agregar"]');
+  if (mas) mas.classList.toggle('hidden', filas.length >= MAX_RENGLONES_MATERIAL);
 }
 
 function formMaterial() {
@@ -6674,34 +7107,53 @@ function formMaterial() {
     titulo: 'Me falta material',
     ancho: 'sm:max-w-lg',
     cuerpo: `<form id="f-mat" class="space-y-4" onsubmit="return false">
-      <div><label class="etiqueta">¿Qué material falta? *</label><textarea name="material" rows="3" maxlength="500" class="campo" required placeholder="Ej.: tinta magenta para el plotter, lona blanca de 13 oz"></textarea></div>
-      <div class="grid grid-cols-2 gap-3">
-        <div><label class="etiqueta">Cantidad aproximada</label><input name="cantidad" class="campo" maxlength="60" placeholder="Ej.: 2 litros"></div>
-        <div><label class="etiqueta">Urgencia</label><select name="urgencia" class="campo"><option>Normal</option><option value="Urgente">🚨 Urgente</option></select></div>
-      </div>
+      <div><label class="etiqueta">¿Qué material falta? *</label><div id="mat-renglones" class="space-y-2">${filaFormMaterialHTML()}</div>
+        <button type="button" data-acc="mat-agregar" class="btn-fantasma btn-sm mt-2"><i data-lucide="plus" class="w-4 h-4"></i>Agregar otro material</button></div>
       ${activos.length ? `<div><label class="etiqueta">¿Para qué pedido? (opcional)</label><select name="pedidoId" class="campo">${opciones([{ v: '', t: 'Ninguno en particular' }].concat(activos.map(p => ({ v: p.ID, t: p.Numero + ' · ' + p.Cliente }))), '')}</select></div>` : ''}
-      <p class="text-xs text-slate-500">Le llega un aviso a compras y a RRHH. Si es urgente, también un correo. Te avisaremos cuando esté en compra o resuelto.</p>
+      <p class="text-xs text-slate-500">Todo va en una sola requisición con un número. Le llega un aviso a compras y a RRHH; si algún material es urgente, también un correo. Te avisaremos cuando cada material esté en compra o resuelto.</p>
     </form>`,
-    pie: `<button data-acc="cancelar-modal" class="btn-sec">Cancelar</button><button data-acc="enviar-material" class="btn-primario"><i data-lucide="send" class="w-4 h-4"></i>Enviar alerta</button>`
+    pie: `<button data-acc="cancelar-modal" class="btn-sec">Cancelar</button><button data-acc="enviar-material" class="btn-primario"><i data-lucide="send" class="w-4 h-4"></i>Enviar requisición</button>`
   });
+  renumerarMaterial();
+}
+
+/** "Agregar otro material": suma un renglón vacío (máximo 20). */
+function agregarRenglonMaterial() {
+  if ($$('#mat-renglones [data-renglon]').length >= MAX_RENGLONES_MATERIAL) return toast(`Máximo ${MAX_RENGLONES_MATERIAL} materiales por requisición.`, 'aviso');
+  $('#mat-renglones').insertAdjacentHTML('beforeend', filaFormMaterialHTML());
+  renumerarMaterial(); iconos();
+  $$('#mat-renglones [name=material]').pop().focus();
+}
+
+function quitarRenglonMaterial(el) {
+  if ($$('#mat-renglones [data-renglon]').length <= 1) return;
+  el.closest('[data-renglon]').remove();
+  renumerarMaterial();
 }
 
 async function enviarMaterial() {
   const f = $('#f-mat');
-  if (!f.reportValidity()) return;
+  const renglones = $$('#mat-renglones [data-renglon]').map(r => ({ material: $('[name=material]', r).value.trim(), cantidad: $('[name=cantidad]', r).value.trim(), urgencia: $('[name=urgencia]', r).value }))
+    .filter(r => r.material || r.cantidad);
+  if (!renglones.length) { $('#mat-renglones [name=material]').focus(); return toast('Escribe qué material hace falta.', 'aviso'); }
+  const malo = renglones.findIndex(r => r.material.length < 3);
+  if (malo !== -1) return toast(renglones.length === 1 ? 'Escribe qué material hace falta.' : `Escribe qué material hace falta en el renglón ${malo + 1}.`, 'aviso');
   try {
-    const r = await api('alertarMaterial', datosFormulario(f), { texto: 'Enviando alerta…' });
-    toast(`Alerta ${r.Numero} enviada a compras.`, 'ok'); cerrarModal(); cargarMaterial();
+    const r = await api('alertarMaterial', { renglones, pedidoId: f.pedidoId ? f.pedidoId.value : '' }, { texto: 'Enviando requisición…' });
+    toast(`Requisición ${r.Numero} enviada a compras${renglones.length > 1 ? ` (${renglones.length} materiales)` : ''}.`, 'ok'); cerrarModal(); cargarMaterial();
   } catch (e) { toast(e.message, 'error'); }
 }
 
-async function moverMaterial(id, estado) {
+/** Cambia el estado de un renglón (o de todos los abiertos si no se indica renglón). */
+async function moverMaterial(id, estado, renglon = '') {
   let nota = '';
   if (estado === 'En compra' || estado === 'Resuelto') {
-    nota = await dialogo({ titulo: estado === 'En compra' ? 'Material en compra' : 'Material resuelto', mensaje: 'Puedes dejar una nota para el departamento (opcional).', boton: 'Guardar', conTexto: true, opcional: true, placeholder: estado === 'En compra' ? 'Ej.: llega el jueves' : 'Ej.: entregado en el almacén' });
+    nota = await dialogo({ titulo: estado === 'En compra' ? 'Material en compra' : renglon === '' ? 'Resolver todos los materiales' : 'Material resuelto', mensaje: 'Puedes dejar una nota para el departamento (opcional).', boton: 'Guardar', conTexto: true, opcional: true, placeholder: estado === 'En compra' ? 'Ej.: llega el jueves' : 'Ej.: entregado en el almacén' });
     if (nota === null || nota === false) return;
-  } else if (!await confirmar('La alerta se cerrará como anulada.', { titulo: '¿Ya no hace falta?', boton: 'Anular' })) return;
-  try { await api('moverAlertaMaterial', { id, estado, nota: nota || '' }, { texto: 'Guardando…' }); toast('Alerta actualizada.', 'ok'); cargarMaterial(); }
+  } else if (!await confirmar(renglon === '' ? 'Se anularán todos los materiales abiertos de esta requisición.' : 'Este material se cerrará como anulado.', { titulo: '¿Ya no hace falta?', boton: 'Anular' })) return;
+  const datos = { id, estado, nota: nota || '' };
+  if (renglon !== '' && renglon !== undefined) datos.renglon = Number(renglon);
+  try { await api('moverAlertaMaterial', datos, { texto: 'Guardando…' }); toast('Requisición actualizada.', 'ok'); cargarMaterial(); }
   catch (e) { toast(e.message, 'error'); }
 }
 
@@ -6714,26 +7166,178 @@ async function cargarMaterialAdmin() {
 function pintarMaterialAdmin() {
   if (!S.mat || !$('#ma-lista')) return;
   const l = S.mat.alertas;
+  const todos = l.flatMap(a => renglonesMat(a));
   $('#ma-resumen').innerHTML = [
-    tarjetaKPI('wrench', 'Pendientes', l.filter(a => a.Estado === 'Pendiente').length, 'Esperan respuesta de compras', 'ambar'),
-    tarjetaKPI('siren', 'Urgentes abiertas', l.filter(a => a.Urgencia === 'Urgente' && ['Pendiente', 'En compra'].includes(a.Estado)).length, 'Pueden detener la producción', 'rosa'),
-    tarjetaKPI('shopping-cart', 'En compra', l.filter(a => a.Estado === 'En compra').length, 'Ya se están comprando', 'azul'),
-    tarjetaKPI('check-check', 'Resueltas (60 días)', l.filter(a => a.Estado === 'Resuelto').length, 'Material entregado', 'verde')
+    tarjetaKPI('wrench', 'Pendientes', l.filter(a => a.Estado === 'Pendiente').length, 'Requisiciones que esperan a compras', 'ambar'),
+    tarjetaKPI('siren', 'Urgentes abiertas', todos.filter(r => r.urgencia === 'Urgente' && MATERIAL_ABIERTO.includes(r.estado)).length, 'Materiales que pueden detener la producción', 'rosa'),
+    tarjetaKPI('shopping-cart', 'En compra', todos.filter(r => r.estado === 'En compra').length, 'Materiales que ya se están comprando', 'azul'),
+    tarjetaKPI('check-check', 'Resueltas (60 días)', l.filter(a => a.Estado === 'Resuelto').length, 'Requisiciones completas', 'verde')
   ].join('');
   renderTabla('ma-lista', 't-material', [
     { t: 'N.º', v: a => `<b class="text-marca-700">${esc(a.Numero)}</b>`, s: a => a.Numero, c: a => a.Numero },
     { t: 'Departamento', v: a => esc(a.Departamento), s: a => a.Departamento, c: a => a.Departamento },
-    { t: 'Material', v: a => `<span class="envolver">${esc(a.Material)}</span>`, c: a => a.Material },
-    { t: 'Cantidad', v: a => esc(a.Cantidad || '—'), c: a => a.Cantidad },
+    { t: 'Materiales', v: a => `<div class="min-w-[260px] divide-y divide-slate-100">${renglonesMat(a).map((r, i) => renglonMaterialHTML(a, r, i, S.mat.gestiona)).join('')}</div>`,
+      c: a => renglonesMat(a).map(r => r.material + (r.cantidad ? ' (' + r.cantidad + ')' : '') + ' [' + r.estado + (r.urgencia === 'Urgente' ? ', urgente' : '') + ']').join('; ') },
     { t: 'Urgencia', v: a => a.Urgencia === 'Urgente' ? '<span class="insignia bg-rose-100 text-rose-700">🚨 Urgente</span>' : 'Normal', s: a => a.Urgencia, c: a => a.Urgencia },
     { t: 'Enviada', v: a => esc(String(a.Creado).slice(0, 16)), s: a => a.Creado, c: a => a.Creado },
     { t: 'Estado', v: a => `<span class="insignia ${ESTILO_MATERIAL[a.Estado] || ''}">${esc(a.Estado)}</span>${a.Nota ? `<div class="text-xs text-slate-500 mt-1">${esc(a.Nota)}</div>` : ''}`, s: a => a.Estado, c: a => a.Estado },
-    { t: '', v: a => ['Pendiente', 'En compra'].includes(a.Estado) && S.mat.gestiona ? `<div class="flex justify-end gap-1 whitespace-nowrap no-print">${a.Estado === 'Pendiente' ? `<button data-acc="mover-material" data-id="${esc(a.ID)}" data-estado="En compra" class="btn-sec btn-sm">En compra</button>` : ''}
-      <button data-acc="mover-material" data-id="${esc(a.ID)}" data-estado="Resuelto" class="btn-primario btn-sm">Resuelto</button></div>` : '', cls: 'text-right' }
+    { t: '', v: a => MATERIAL_ABIERTO.includes(a.Estado) && S.mat.gestiona && renglonesMat(a).filter(r => MATERIAL_ABIERTO.includes(r.estado)).length > 1
+      ? `<div class="flex justify-end whitespace-nowrap no-print"><button data-acc="mover-material" data-id="${esc(a.ID)}" data-renglon="" data-estado="Resuelto" class="btn-sec btn-sm">Resolver todo</button></div>` : '', cls: 'text-right' }
   ], l, { vacio: 'Ningún departamento ha reportado material faltante.' });
-  S.sesion.materialPendiente = l.filter(a => a.Estado === 'Pendiente').length;
+  // v4.3: cuenta las requisiciones con al menos un material pendiente (igual que el servidor)
+  S.sesion.materialPendiente = l.filter(a => a.Estado === 'Pendiente' || (a.Estado === 'En compra' && renglonesMat(a).some(r => r.estado === 'Pendiente'))).length;
   aplicarPendientes();
 }
+
+/* ---------- v4.3: listado de material para imprimir (por departamento y fechas) ---------- */
+/** ¿Puede imprimir cualquier departamento? (RRHH, Dirección y compras; los demás, solo el suyo) */
+const imprimeTodoMaterial = () => S.sesion.rol !== 'EMPLEADO' || !!S.sesion.recibeMaterial;
+
+function formImprimirMaterial() {
+  const hoy = hoyStr(), todo = imprimeTodoMaterial();
+  const deps = todo ? (S.sesion.departamentos || [...new Set((S.mat?.alertas || []).map(a => a.Departamento))].sort((a, b) => a.localeCompare(b, 'es'))) : [S.sesion.departamento];
+  abrirModal({
+    titulo: 'Listado de material',
+    ancho: 'sm:max-w-5xl',
+    cuerpo: `<div class="no-print grid grid-cols-2 sm:grid-cols-3 gap-3 mb-4">
+        <div class="col-span-2 sm:col-span-1"><label class="etiqueta">Departamento</label><select id="mt-depto" class="campo" ${todo ? '' : 'disabled'}>${todo ? opciones(deps, '', 'Todos los departamentos') : opciones(deps, deps[0])}</select></div>
+        <div><label class="etiqueta">Desde</label><input id="mt-desde" type="date" class="campo" value="${esc(sumarDias(hoy, -30))}" max="${esc(hoy)}"></div>
+        <div><label class="etiqueta">Hasta</label><input id="mt-hasta" type="date" class="campo" value="${esc(hoy)}" max="${esc(hoy)}"></div>
+      </div>
+      <p class="no-print text-xs text-slate-500 mb-3">Primero los materiales urgentes, luego los pendientes, los que están en compra y al final los resueltos (los anulados aparecen tachados al final). Para guardarlo como PDF: pulsa <b>Imprimir / Guardar PDF</b> y en "Destino" elige <b>Guardar como PDF</b>.</p>
+      <div id="mt-hoja" class="hoja-impresion rounded-xl border border-slate-200 p-4 sm:p-7"><p class="text-sm text-slate-400 pulso">Cargando…</p></div>`,
+    pie: `<button data-acc="cancelar-modal" class="btn-sec">Cerrar</button><button data-acc="imprimir-planilla" class="btn-primario"><i data-lucide="printer" class="w-4 h-4"></i>Imprimir / Guardar PDF</button>`
+  });
+  ['#mt-depto', '#mt-desde', '#mt-hasta'].forEach(id => $(id).addEventListener('change', pintarListadoMaterial));
+  pintarListadoMaterial();
+}
+
+/** Pide al servidor los renglones del rango y dibuja la hoja (encabezado con logo, resumen, tabla y firmas). */
+async function pintarListadoMaterial() {
+  const cont = $('#mt-hoja');
+  if (!cont) return;
+  const desde = $('#mt-desde').value, hasta = $('#mt-hasta').value;
+  if (!desde || !hasta) return;
+  if (desde > hasta) { cont.innerHTML = '<p class="text-sm text-rose-600">La fecha "Desde" debe ser anterior o igual a "Hasta".</p>'; return; }
+  let d;
+  try { d = await api('reporteMaterial', { departamento: $('#mt-depto').value, desde, hasta }, { silencioso: true }); }
+  catch (e) { cont.innerHTML = `<p class="text-sm text-rose-600">${esc(e.message)}</p>`; return; }
+  if (!$('#mt-hoja')) return;
+  const chip = (t, v) => `<div class="rounded-xl border border-slate-200 px-3 py-2"><p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">${t}</p><p class="text-lg font-extrabold text-slate-900 tabular-nums">${v}</p></div>`;
+  const filas = d.renglones.map(r => `<tr class="${r.estado === 'Anulada' ? 'mt-anulada' : ''}">
+      <td><b>${esc(r.numero)}</b></td><td>${esc(fmtFechaCorta(r.fecha.slice(0, 10)))}<span class="block text-[10px] text-slate-400">${esc(r.fecha.slice(11, 16))}</span></td>
+      <td class="envolver">${esc(r.solicitante)}${d.departamento ? '' : `<span class="block text-[10px] text-slate-400">${esc(r.departamento)}</span>`}</td>
+      <td class="envolver"><b>${esc(r.material)}</b></td><td class="envolver">${esc(r.cantidad || '—')}</td>
+      <td>${r.urgencia === 'Urgente' ? '<b class="text-rose-700">🚨 Urgente</b>' : 'Normal'}</td><td>${esc(r.estado)}</td><td class="envolver">${esc(r.nota || '')}</td></tr>`).join('');
+  cont.innerHTML = `<div class="flex flex-wrap items-start justify-between gap-4 pb-4 mb-4 border-b-2 border-navy-900">
+      <div class="flex items-center gap-3"><img src="logo.png" alt="" class="h-12 w-12 object-contain">
+        <div><p class="text-lg font-extrabold text-navy-900 leading-tight">Sumanpek, C.A.</p><p class="text-xs text-slate-500">Material faltante · Requisiciones a compras</p></div></div>
+      <div class="text-right"><p class="font-extrabold text-slate-900">Listado de material</p><p class="text-sm text-slate-600">${esc(d.departamento || 'Todos los departamentos')} · del ${esc(fmtFecha(d.desde))} al ${esc(fmtFecha(d.hasta))}</p>
+        <p class="text-[11px] text-slate-400">Generado el ${esc(new Date().toLocaleString('es-VE'))}</p></div></div>
+    <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 mb-4">${chip('Urgentes abiertos', d.resumen.urgentes)}${chip('Pendientes', d.resumen.pendientes)}${chip('En compra', d.resumen.enCompra)}${chip('Resueltos', d.resumen.resueltos)}${chip('Total', d.resumen.total)}</div>
+    <div class="overflow-x-auto"><table class="rep-tabla pl-tabla mt-tabla"><thead><tr><th>N.º</th><th>Fecha</th><th>Solicitante</th><th>Material</th><th>Cantidad</th><th>Urgencia</th><th>Estado</th><th>Nota</th></tr></thead>
+      <tbody>${filas || '<tr><td colspan="8" class="text-center text-slate-400 py-6">No hay requisiciones en estas fechas.</td></tr>'}</tbody></table></div>
+    <div class="rep-firma grid grid-cols-2 gap-10 mt-14">${['Jefe(a) del departamento', 'Compras'].map(f => `<div class="text-center"><div class="border-t border-slate-400 pt-1 text-xs text-slate-600">${f}</div></div>`).join('')}</div>
+    <p class="text-[10px] text-slate-400 mt-6 text-center">Sumanpek App · © Anabel Martínez RRHH · Fechas según el día en que se envió cada requisición.</p>`;
+}
+
+/* ---------- v4.3: encuesta de satisfacción a clientes ---------- */
+const CARITAS = [{ e: '😞', t: 'Muy malo' }, { e: '🙁', t: 'Malo' }, { e: '😐', t: 'Normal' }, { e: '🙂', t: 'Bueno' }, { e: '😄', t: 'Excelente' }];
+const caritaTxt = n => (CARITAS[Number(n) - 1] ? `${CARITAS[Number(n) - 1].e} ${CARITAS[Number(n) - 1].t}` : '—');
+const colorCarita = n => (n <= 2 ? 'text-rose-700' : n === 3 ? 'text-slate-600' : 'text-emerald-700');
+
+/** ¿Esta persona puede enviar la encuesta del pedido? (Ventas o RRHH, con el pedido entregado y la encuesta abierta) */
+function puedeEnviarEncuesta(x) {
+  const s = S.sesion;
+  return x.Estado === 'Entregado' && x.EncuestaCliente?.estado === 'abierta' && s.rol !== 'DIRECCION' && (s.rol === 'RRHH' || x.CreadoPor === s.email || s.puedeCrearPedidos);
+}
+
+/** Línea corta con el estado de la encuesta (en la tarjeta del pedido). */
+function lineaEncuestaCliente(x) {
+  const enc = x.EncuestaCliente;
+  if (!enc || (x.Estado !== 'Entregado' && enc.estado !== 'respondida')) return '';
+  if (enc.estado === 'respondida') return `<p class="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800">⭐ Encuesta del cliente: <b>${esc(fmtNum(enc.promedio))} de 5</b> · ${Object.keys(enc.respuestas).map(d => `${esc(d)} ${CARITAS[enc.respuestas[d] - 1]?.e || ''}`).join(' · ')}</p>`;
+  if (enc.estado === 'abierta' && enc.enviada) return `<p class="mt-2 text-xs text-slate-500">📨 Encuesta enviada el ${esc(fmtFechaCorta(String(enc.enviada).slice(0, 10)))} · esperando respuesta</p>`;
+  if (enc.estado === 'vencida') return '<p class="mt-2 text-xs text-slate-400">Encuesta vencida sin respuesta</p>';
+  return '';
+}
+
+/** Bloque del detalle del pedido: cada departamento con su carita y las observaciones del cliente. */
+function detalleEncuestaCliente(x) {
+  const enc = x.EncuestaCliente;
+  if (!enc || enc.estado !== 'respondida') return lineaEncuestaCliente(x);
+  return `<div><p class="etiqueta">Encuesta del cliente · respondida el ${esc(String(enc.respondida).slice(0, 16))}</p>
+    <div class="rounded-xl border border-slate-200 divide-y divide-slate-100">${enc.departamentos.map(d => `<div class="flex justify-between gap-3 px-4 py-2 text-sm"><span>${esc(d)}</span><b class="${colorCarita(enc.respuestas[d])}">${esc(caritaTxt(enc.respuestas[d]))}</b></div>`).join('')}</div>
+    ${enc.observaciones ? `<p class="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700 whitespace-pre-line">“${esc(enc.observaciones)}”</p>` : ''}</div>`;
+}
+
+/** "Enviar encuesta": pide el link al servidor y abre WhatsApp con el mensaje listo para el cliente. */
+async function enviarEncuestaCliente(id) {
+  const ventana = window.open('about:blank', '_blank');   // se abre antes de esperar al servidor para que el teléfono no la bloquee
+  try {
+    const r = await api('enlaceEncuestaCliente', { id }, { texto: 'Preparando la encuesta…' });
+    const url = `https://wa.me/${r.telefonoWa || ''}?text=${encodeURIComponent(r.mensaje)}`;
+    if (ventana) ventana.location.href = url; else location.href = url;
+    toast(r.telefonoWa ? 'Se abrió WhatsApp con el mensaje para el cliente.' : 'El pedido no tiene teléfono: elige el chat del cliente en WhatsApp.', 'ok', 6000);
+    cargarPedidos();
+  } catch (e) { if (ventana) ventana.close(); toast(e.message, 'error', 7000); }
+}
+
+/** "Copiar link": para enviarlo por otro medio. */
+async function copiarEncuestaCliente(id) {
+  try {
+    const r = await api('enlaceEncuestaCliente', { id }, { texto: 'Preparando la encuesta…' });
+    try { await navigator.clipboard.writeText(r.mensaje); toast('Mensaje con el link copiado: pégalo en el chat del cliente.', 'ok', 6000); }
+    catch (e) { await dialogo({ titulo: 'Link de la encuesta', mensaje: 'Cópialo y envíalo al cliente:', conTexto: true, valor: r.mensaje, boton: 'Listo', opcional: true }); }
+    cargarPedidos();
+  } catch (e) { toast(e.message, 'error', 7000); }
+}
+
+/** RRHH y Dirección: resultados de la encuesta a clientes (promedio por departamento y lista de respuestas). */
+function verEncuestasClientes() {
+  const hoy = hoyStr();
+  abrirModal({
+    titulo: 'Encuesta a clientes',
+    ancho: 'sm:max-w-3xl',
+    cuerpo: `<div class="grid grid-cols-2 gap-3 mb-4">
+        <div><label class="etiqueta">Desde</label><input id="ec-desde" type="date" class="campo" value="${esc(sumarDias(hoy, -90))}" max="${esc(hoy)}"></div>
+        <div><label class="etiqueta">Hasta</label><input id="ec-hasta" type="date" class="campo" value="${esc(hoy)}" max="${esc(hoy)}"></div></div>
+      <div id="ec-cuerpo"><p class="text-sm text-slate-400 pulso">Cargando…</p></div>`,
+    pie: '<button data-acc="cerrar-modal" class="btn-sec">Cerrar</button>'
+  });
+  ['#ec-desde', '#ec-hasta'].forEach(s => $(s).addEventListener('change', pintarEncuestasClientes));
+  pintarEncuestasClientes();
+}
+
+async function pintarEncuestasClientes() {
+  const cont = $('#ec-cuerpo');
+  if (!cont) return;
+  let d;
+  try { d = await api('encuestasClientes', { desde: $('#ec-desde').value, hasta: $('#ec-hasta').value }, { silencioso: true }); }
+  catch (e) { cont.innerHTML = `<p class="text-sm text-rose-600">${esc(e.message)}</p>`; return; }
+  if (!$('#ec-cuerpo')) return;
+  const barra = g => `<div class="rounded-xl border border-slate-200 p-3">
+      <div class="flex items-center justify-between gap-2"><p class="font-semibold text-slate-800 truncate">${esc(g.departamento)}</p><p class="font-extrabold tabular-nums ${colorCarita(Math.round(g.promedio))}">${esc(fmtNum(g.promedio))} <span class="text-xs font-semibold text-slate-400">/ 5</span></p></div>
+      <p class="text-xs text-slate-500 mt-1">${g.respuestas} respuesta${g.respuestas === 1 ? '' : 's'} · ${[1, 2, 3, 4, 5].filter(n => g.conteo[n]).map(n => `${CARITAS[n - 1].e} ${g.conteo[n]}`).join(' · ')}</p></div>`;
+  cont.innerHTML = `<p class="text-xs text-slate-500 mb-3">Encuestas enviadas sin respuesta en estas fechas: <b>${d.enviadasSinRespuesta}</b>. El cliente califica a Ventas y a cada departamento de su pedido; responde una sola vez.</p>
+    ${d.porDepartamento.length ? `<div class="grid sm:grid-cols-2 gap-2 mb-4">${d.porDepartamento.map(barra).join('')}</div>` : '<p class="text-sm text-slate-400 mb-4">Todavía no hay respuestas en estas fechas.</p>'}
+    <div class="space-y-2">${d.respuestas.map(x => `<div class="rounded-xl border border-slate-200 px-4 py-3">
+      <div class="flex items-start justify-between gap-2"><p class="text-sm"><b class="text-marca-700">${esc(x.Numero)}</b> · ${esc(x.Cliente)}</p><span class="text-xs text-slate-400 shrink-0">${esc(String(x.Respondida).slice(0, 16))}</span></div>
+      <p class="text-xs text-slate-600 mt-1">${Object.keys(x.Respuestas).map(k => `${esc(k)}: <b class="${colorCarita(x.Respuestas[k])}">${esc(caritaTxt(x.Respuestas[k]))}</b>`).join(' · ')}</p>
+      ${x.Observaciones ? `<p class="text-xs text-slate-500 mt-1 whitespace-pre-line">“${esc(x.Observaciones)}”</p>` : ''}</div>`).join('')}</div>`;
+}
+
+/** Ajustes: tarjeta de la encuesta a clientes (activa y días para responder). */
+function ajustesEncuestaClienteHTML(c, campo, interruptor) {
+  if (!c.ENCUESTA_CLIENTE_DIAS) return '';
+  return `<div class="tarjeta p-5">
+      <h3 class="titulo-tarjeta">Encuesta a clientes</h3>
+      <p class="text-xs text-slate-400 mb-4">Cuando un pedido se entrega, Ventas envía por WhatsApp un link para que el cliente califique a Ventas y a cada departamento del pedido. Sin registrarse y una sola vez.</p>
+      <div class="grid sm:grid-cols-2 gap-4 items-end">${interruptor('ENCUESTA_CLIENTE_ACTIVA', 'Encuesta a clientes activa', 'Si la apagas, no se pueden enviar ni responder encuestas.')}
+        ${campo('ENCUESTA_CLIENTE_DIAS', 'Días para responder después de la entrega', 'number', 'min="1" max="365" required')}</div>
+    </div>`;
+}
+
 
 /* ---------- Ajustes de la versión 4.2 ---------- */
 function ajustesV42HTML(c, departamentos, campo, interruptor, dis) {
@@ -6753,6 +7357,7 @@ function ajustesV42HTML(c, departamentos, campo, interruptor, dis) {
       <div class="grid sm:grid-cols-2 gap-4 items-end">${interruptor('PEDIDOS_REVISION_RRHH', 'RRHH revisa cada etapa', 'Si lo apagas, el pedido pasa directo al siguiente departamento.')}
         ${campo('PEDIDOS_HORAS_REVISION', 'Alerta si una revisión espera más de (horas)', 'number', 'min="1" max="72"')}</div>
     </div>
+    ${ajustesEncuestaClienteHTML(c, campo, interruptor)}
     <div class="tarjeta p-5">
       <h3 class="titulo-tarjeta">Material faltante</h3>
       <p class="text-xs text-slate-400 mb-4">Departamentos que reciben las alertas de "Me falta material" (compras).</p>
@@ -6763,6 +7368,19 @@ function ajustesV42HTML(c, departamentos, campo, interruptor, dis) {
       <p class="text-xs text-slate-400 mb-4">Peso de cada indicador en el puntaje. Deben sumar 100%. Si a alguien le falta un dato (sin evaluación o sin pedidos), su peso se reparte entre los demás.</p>
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">${campo('PESO_PUNTUALIDAD', 'Puntualidad %', 'number', 'min="0" max="100"')}${campo('PESO_ASISTENCIA', 'Asistencia %', 'number', 'min="0" max="100"')}
         ${campo('PESO_EVALUACION', 'Evaluación %', 'number', 'min="0" max="100"')}${campo('PESO_PRODUCCION', 'Producción %', 'number', 'min="0" max="100"')}</div>
+      <p class="text-xs text-slate-400 mt-3">En la producción, las encuestas de clientes "Muy malo" y "Malo" restan como un rechazo de RRHH; "Bueno" y "Excelente" suman media etapa aprobada.</p>
+    </div>
+    ${ajustesResponsabilidadHTML(c, campo)}`;
+}
+
+/** Ajustes (v4.3): puntos que resta cada falla al calcular "Responsabilidad y compromiso". */
+function ajustesResponsabilidadHTML(c, campo) {
+  if (!c.RESP_PUNTOS_FALTA) return '';
+  return `<div class="tarjeta p-5">
+      <h3 class="titulo-tarjeta">Responsabilidad y compromiso (evaluación)</h3>
+      <p class="text-xs text-slate-400 mb-4">El botón "Calcular desde asistencia y tareas" empieza en 100 y resta estos puntos por cada falla del mes. RRHH puede ajustar el resultado a mano.</p>
+      <div class="grid sm:grid-cols-3 gap-4">${campo('RESP_PUNTOS_FALTA', 'Por falta injustificada', 'number', 'min="0" max="100" required')}
+        ${campo('RESP_PUNTOS_OLVIDO', 'Por olvido de marcaje', 'number', 'min="0" max="100" required')}${campo('RESP_PUNTOS_TAREA', 'Por tarea vencida o tarde', 'number', 'min="0" max="100" required')}</div>
     </div>`;
 }
 
@@ -6778,5 +7396,12 @@ Object.assign(ACC, {
   'enviar-rechazo': () => enviarRechazo(),
   'nuevo-material': () => formMaterial(),
   'enviar-material': () => enviarMaterial(),
-  'mover-material': d => moverMaterial(d.id, d.estado)
+  'mover-material': d => moverMaterial(d.id, d.estado, d.renglon),
+  // v4.3 · operaciones
+  'mat-agregar': () => agregarRenglonMaterial(),
+  'mat-quitar': (d, b) => quitarRenglonMaterial(b),
+  'imprimir-material': () => formImprimirMaterial(),
+  'encuesta-cliente-enviar': d => enviarEncuestaCliente(d.id),
+  'encuesta-cliente-copiar': d => copiarEncuestaCliente(d.id),
+  'encuestas-clientes': () => verEncuestasClientes()
 });

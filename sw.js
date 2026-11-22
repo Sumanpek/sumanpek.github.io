@@ -11,7 +11,7 @@
  * - v3.3: notificaciones push. El aviso llega vacío; el teléfono pregunta al servidor qué mostrar
  *   usando la clave de este dispositivo (guardada en la caché "sumanpek-push").
  */
-const VERSION_SW = 'sumanpek-app-4.2.1';
+const VERSION_SW = 'sumanpek-app-4.3.0';
 const PUSH_CACHE = 'sumanpek-push';
 const BASICOS = ['./', 'index.html', 'logo.png', 'icono-192.png', 'icono-512.png', 'manifest.webmanifest', 'insignia-notif.png', 'notificacion.mp3'];
 const CDN = ['cdn.tailwindcss.com', 'cdn.jsdelivr.net', 'unpkg.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
@@ -43,6 +43,8 @@ self.addEventListener('fetch', ev => {
     return;
   }
   if (url.origin !== self.location.origin) return;
+  // v4.3: la encuesta pública de clientes no pasa por aquí: su link lleva un código y no debe quedar guardado
+  if (/\/encuesta\.html$/.test(url.pathname)) return;
 
   // Imágenes y sonido propios: caché primero
   if (/\.(png|jpg|jpeg|webp|svg|mp3)$/i.test(url.pathname)) {
