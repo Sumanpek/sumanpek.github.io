@@ -334,13 +334,16 @@
     <main class="max-w-md mx-auto px-5 -mt-16 pb-28 space-y-4">
       <div id="mc-cumple" class="hidden"></div>
       <div id="mc-notif" class="tarjeta p-5 hidden"></div>
-      <!-- v4: pestaña ASISTENCIA (marcaje y vida del equipo) -->
-      <div data-tab-emp="asistencia" class="space-y-4">
+      <div class="tarjeta px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+        <div><p class="text-xs font-semibold text-slate-500">Hora de Caracas</p>
+          <p id="mc-fecha" class="text-sm text-slate-600 cap1">–</p></div>
+        <time id="mc-reloj" class="text-3xl font-extrabold tabular-nums text-slate-900">--:--:--</time>
+      </div>
       <div id="mc-mes" class="hidden"></div>
       <div id="mc-dmes" class="hidden"></div>
+      <!-- Pestaña Asistencia -->
+      <div data-tab-emp="asistencia" class="space-y-4">
       <div class="tarjeta p-6 text-center shadow-lg">
-        <p id="mc-fecha" class="text-sm font-medium text-slate-500 cap1">–</p>
-        <p id="mc-reloj" class="text-5xl font-extrabold tracking-tight text-slate-900 my-2 tabular-nums">--:--</p>
         <p class="text-xs text-slate-400">Horario: <span id="mc-horario">–</span></p>
 
         <div id="mc-estado" class="mt-5 rounded-xl px-4 py-3 text-sm font-medium"></div>
@@ -394,37 +397,79 @@
         <div id="mc-historial" class="divide-y divide-slate-100"></div>
       </div>
       </div>
-      <!-- v4: pestaña TRABAJO (pedidos entre departamentos y actividades) -->
-      <div data-tab-emp="trabajo" class="space-y-4 hidden">
-      <div id="mc-pedidos"></div>
-      <div id="mc-agenda" class="tarjeta hidden">
+      <!-- Pestaña Trabajo -->
+      <div data-tab-emp="trabajo" class="space-y-3 hidden">
+        <details data-bloque-emp="pedidos" class="rounded-xl border border-slate-200 bg-white hidden" open>
+          <summary class="min-h-[44px] cursor-pointer px-4 py-3 text-sm font-semibold text-slate-800">Pedidos de clientes</summary>
+          <div class="px-2 pb-2">
+            <div data-estado-emp role="status" class="min-h-[3rem] px-3 py-3 text-sm text-slate-500">Cargando…</div>
+            <div id="mc-pedidos" data-cuerpo-emp class="hidden"></div>
+          </div>
+        </details>
+        <details data-bloque-emp="alertasMaterial" class="rounded-xl border border-slate-200 bg-white hidden" open>
+          <summary class="min-h-[44px] cursor-pointer px-4 py-3 text-sm font-semibold text-slate-800">Material</summary>
+          <div class="px-2 pb-2">
+            <div data-estado-emp role="status" class="min-h-[3rem] px-3 py-3 text-sm text-slate-500">Cargando…</div>
+            <div id="mc-material" data-cuerpo-emp class="hidden"></div>
+          </div>
+        </details>
+        <details data-bloque-emp="miAgenda" class="rounded-xl border border-slate-200 bg-white hidden" open>
+          <summary class="min-h-[44px] cursor-pointer px-4 py-3 text-sm font-semibold text-slate-800">Mis actividades</summary>
+          <div class="px-2 pb-2">
+            <div data-estado-emp role="status" class="min-h-[3rem] px-3 py-3 text-sm text-slate-500">Cargando…</div>
+      <div id="mc-agenda" class="tarjeta hidden" data-cuerpo-emp>
         <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
-          <div class="min-w-0"><h3 class="titulo-tarjeta">📋 Mis actividades</h3><p id="mc-agenda-cuenta" class="text-xs text-slate-400"></p></div>
+          <div class="min-w-0"><h3 class="titulo-tarjeta">Tareas y agenda</h3><p id="mc-agenda-cuenta" class="text-xs text-slate-400"></p></div>
           <button data-acc="proponer-tarea" class="btn-primario btn-sm shrink-0"><i data-lucide="plus" class="w-4 h-4"></i>Agregar</button>
         </div>
         <div id="mc-agenda-lista" class="divide-y divide-slate-100"></div>
       </div>
-
+          </div>
+        </details>
       </div>
-      <!-- v4: pestaña TRÁMITES (constancias, encuestas, permisos) -->
-      <div data-tab-emp="tramites" class="space-y-4 hidden">
-      <div id="mc-encuestas"></div>
-      <div id="mc-constancias"></div>
-      <div id="mc-permisos" class="tarjeta hidden">
+      <!-- Pestaña Trámites -->
+      <div data-tab-emp="tramites" class="space-y-3 hidden">
+        <details data-bloque-emp="misEncuestas" class="rounded-xl border border-slate-200 bg-white hidden" open>
+          <summary class="min-h-[44px] cursor-pointer px-4 py-3 text-sm font-semibold text-slate-800">Encuestas de clima laboral</summary>
+          <div class="px-2 pb-2">
+            <div data-estado-emp role="status" class="min-h-[3rem] px-3 py-3 text-sm text-slate-500">Cargando…</div>
+            <div id="mc-encuestas" data-cuerpo-emp class="hidden"></div>
+          </div>
+        </details>
+        <details data-bloque-emp="misConstancias" class="rounded-xl border border-slate-200 bg-white hidden" open>
+          <summary class="min-h-[44px] cursor-pointer px-4 py-3 text-sm font-semibold text-slate-800">Constancia de trabajo</summary>
+          <div class="px-2 pb-2">
+            <div data-estado-emp role="status" class="min-h-[3rem] px-3 py-3 text-sm text-slate-500">Cargando…</div>
+            <div id="mc-constancias" data-cuerpo-emp class="hidden"></div>
+          </div>
+        </details>
+        <details data-bloque-emp="misConsultasExtra" class="rounded-xl border border-slate-200 bg-white hidden" open>
+          <summary class="min-h-[44px] cursor-pointer px-4 py-3 text-sm font-semibold text-slate-800">Mis horas extra</summary>
+          <div class="px-2 pb-2">
+            <div data-estado-emp role="status" class="min-h-[3rem] px-3 py-3 text-sm text-slate-500">Cargando…</div>
+            <div id="mc-horas-extra" data-cuerpo-emp class="hidden"></div>
+          </div>
+        </details>
+        <details data-bloque-emp="misPermisos" class="rounded-xl border border-slate-200 bg-white hidden" open>
+          <summary class="min-h-[44px] cursor-pointer px-4 py-3 text-sm font-semibold text-slate-800">Vacaciones y permisos</summary>
+          <div class="px-2 pb-2">
+            <div data-estado-emp role="status" class="min-h-[3rem] px-3 py-3 text-sm text-slate-500">Cargando…</div>
+      <div id="mc-permisos" class="tarjeta hidden" data-cuerpo-emp>
         <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
           <div class="flex items-center gap-3 min-w-0">
             <span class="h-11 w-11 rounded-xl bg-navy-50 text-navy-700 flex items-center justify-center shrink-0"><i data-lucide="plane" class="w-5 h-5"></i></span>
-            <div class="min-w-0"><p class="font-semibold text-slate-800">Vacaciones y permisos</p>
+            <div class="min-w-0"><p class="font-semibold text-slate-800">Saldo y solicitudes</p>
               <p id="mc-saldo" class="text-xs text-slate-500">–</p></div>
           </div>
           <button data-acc="solicitar-permiso" class="btn-primario btn-sm shrink-0">Solicitar</button>
         </div>
         <div id="mc-permisos-lista" class="divide-y divide-slate-100"></div>
       </div>
-
+          </div>
+        </details>
       </div>
       <p class="text-center text-xs text-slate-400">La hora oficial es la del servidor, no la de tu teléfono.<br>
-        Sumanpek App v<span class="ver-app">4.3.0</span> · © Anabel Martínez RRHH</p>
+        Sumanpek App v<span class="ver-app">4.4.0</span> · © Anabel Martínez RRHH</p>
     </main>
     <!-- v4: barra inferior de pestañas del autoservicio -->
     <nav id="mc-tabs" class="no-print fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 pb-[env(safe-area-inset-bottom)]">
@@ -463,7 +508,7 @@
           <button data-acc="compartir-app" class="btn btn-sm flex-1 bg-white/10 text-white hover:bg-white/20"><i data-lucide="qr-code" class="w-4 h-4"></i>Compartir app</button>
           <button data-acc="instalar-app" class="instalar-app hidden btn btn-sm flex-1 bg-oro-400 text-navy-950 hover:bg-oro-300"><i data-lucide="download" class="w-4 h-4"></i>Instalar</button>
         </div>
-        <p class="mt-3 text-[10px] leading-tight text-navy-200/70">Sumanpek App v<span class="ver-app">4.3.0</span><br>© Anabel Martínez RRHH</p>
+        <p class="mt-3 text-[10px] leading-tight text-navy-200/70">Sumanpek App v<span class="ver-app">4.4.0</span><br>© Anabel Martínez RRHH</p>
       </div>
     </aside>
 
@@ -507,14 +552,15 @@
         <div id="dash-kpis" class="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-5"></div>
         <div id="dash-mes" class="tarjeta mb-5">
           <div class="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
-            <div><h3 class="titulo-tarjeta">🏆 Empleado del mes</h3>
+            <div><h3 class="titulo-tarjeta">🏆 Desempeño del mes</h3>
               <p id="dash-mes-formula" class="text-xs text-slate-400">Ranking del mes según los pesos de Ajustes</p></div>
             <div id="dash-mes-sel" class="w-56 no-print"></div>
           </div>
           <div id="dash-mes-cuerpo" class="p-5 grid lg:grid-cols-5 gap-5"></div>
           <div class="px-5 pt-1 pb-2 border-t border-slate-100"><h3 class="titulo-tarjeta mt-4">🏅 Departamento del mes</h3>
-            <p class="text-xs text-slate-400">Promedio del puntaje de las personas evaluadas de cada equipo (misma fórmula)</p></div>
+            <p class="text-xs text-slate-400">Promedio del puntaje de las personas elegibles de cada equipo</p></div>
           <div id="dash-dmes-cuerpo" class="p-5 pt-3 grid lg:grid-cols-5 gap-5"></div>
+          <div id="dash-mes-cierre" class="px-5 py-4 border-t border-slate-100 text-sm text-slate-600" aria-live="polite"></div>
         </div>
         <div class="grid xl:grid-cols-3 gap-5 mb-5">
           <div class="tarjeta p-5 xl:col-span-2">
@@ -616,6 +662,7 @@
             <button data-acc="exportar" data-tabla="t-asistencia" data-nombre="asistencia" class="btn-sec"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i>Exportar como CSV</button>
             <button data-acc="imprimir" class="btn-sec"><i data-lucide="printer" class="w-4 h-4"></i>Imprimir</button>
             <button data-acc="pausa-rrhh" class="btn-sec solo-rrhh"><i data-lucide="circle-pause" class="w-4 h-4"></i>Registrar pausa</button>
+            <button data-acc="domingo-excepcional" class="btn-sec solo-rrhh">Registrar domingo excepcional</button>
             <button data-acc="marcaje-manual" class="btn-primario solo-rrhh"><i data-lucide="pencil" class="w-4 h-4"></i>Registro manual</button>
           </div>
         </div>
@@ -629,8 +676,20 @@
           </div>
           <div id="sol-tabla" class="overflow-x-auto scroll-fino"></div>
         </div>
+        <div id="domingo-revision" class="tarjeta mb-5 no-print hidden">
+          <h3 class="titulo-tarjeta px-5 pt-4">Marcajes del domingo</h3>
+          <div id="domingo-tabla" class="overflow-x-auto scroll-fino"></div>
+        </div>
         <div id="asis-filtros" class="no-print mb-5"></div>
         <div id="asis-resumen" class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-5"></div>
+        <div class="tarjeta min-w-0 p-4 mb-5">
+          <div class="flex flex-wrap gap-3 items-end justify-between mb-2">
+            <h3 class="titulo-tarjeta">Hora de entrada</h3>
+            <div class="w-full sm:w-64"><label class="etiqueta" for="asis-graf-empleado">Persona</label><select id="asis-graf-empleado" class="campo"></select></div>
+          </div>
+          <p id="asis-graf-nota" class="text-sm text-slate-500 mb-2">Selecciona a una persona para comparar sus entradas.</p>
+          <div id="asis-graf-caja" class="relative h-56 hidden"><canvas id="asis-graf" aria-label="Comparación de horas de entrada reales y esperadas" role="img"></canvas></div>
+        </div>
         <div class="tarjeta"><div id="asis-tabla" class="overflow-x-auto scroll-fino"></div></div>
       </section>
 
@@ -781,7 +840,7 @@
           <select id="cv-estrellas" class="campo"><option value="">Cualquier puntuación</option><option value="5">★★★★★ (5)</option><option value="4">★★★★ o más</option><option value="3">★★★ o más</option><option value="0">Sin calificar</option></select>
           <select id="cv-depto" class="campo"></select>
         </div>
-        <div id="cv-tabla"></div>
+        <div id="cv-tabla" class="max-w-full overflow-x-auto scroll-fino" role="region" aria-label="Listado de postulaciones" tabindex="0"></div>
       </section>
 
       <!-- ===== REGISTRO DE ACTIVIDAD ===== -->
@@ -832,6 +891,7 @@
           <select id="pd-prio" class="campo"><option value="">Todas las prioridades</option><option>Urgente</option><option>Alta</option><option>Media</option><option>Baja</option></select>
         </div>
         <div id="pd-resumen" class="grid grid-cols-2 lg:grid-cols-5 gap-4 mb-5"></div>
+        <div id="pd-tiempos" class="mb-5 empty:hidden"></div>
         <div id="pd-tablero" class="grid md:grid-cols-2 xl:grid-cols-4 gap-4 items-start mb-5"></div>
         <div class="tarjeta"><div id="pd-tabla" class="overflow-x-auto scroll-fino"></div></div>
       </section>
@@ -859,11 +919,34 @@
       <!-- ===== v4: CONSTANCIAS ===== -->
       <section id="s-constancias" class="seccion hidden">
         <div class="flex flex-wrap items-end justify-between gap-3 mb-5">
-          <div><h2 class="text-2xl font-extrabold text-slate-900">Constancias y consultas</h2>
+          <div><h2 class="text-2xl font-extrabold text-slate-900">Constancias</h2>
             <p class="text-sm text-slate-500">El personal las pide desde su teléfono; al aprobarlas, el sistema genera el PDF y lo guarda en su expediente.</p></div>
           <button data-acc="exportar" data-tabla="t-constancias" data-nombre="constancias" class="btn-sec"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i>Exportar como CSV</button>
         </div>
         <div class="tarjeta"><div id="co-tabla" class="overflow-x-auto scroll-fino"></div></div>
+      </section>
+
+      <!-- ===== v4.4: HORAS EXTRA ===== -->
+      <section id="s-horas-extra" class="seccion hidden">
+        <div class="mb-5">
+          <h2 class="text-2xl font-extrabold text-slate-900">Horas extra</h2>
+          <p class="text-sm text-slate-500">Cada período va de sábado a viernes. Confirma el corte y registra los pagos el sábado antes de las 5:00 p. m.</p>
+        </div>
+        <div class="tarjeta p-4 mb-5">
+          <div class="flex flex-wrap items-end gap-2">
+            <div class="w-full sm:w-auto"><label for="hx-semana" class="etiqueta">Sábado de inicio del período</label><input id="hx-semana" type="date" class="campo"></div>
+            <button data-acc="hx-semana" data-paso="-7" class="btn-sec">Semana anterior</button>
+            <button data-acc="hx-semana" data-paso="7" class="btn-sec">Semana siguiente</button>
+            <button id="hx-cerrar-corte" data-acc="hx-cerrar-corte" class="btn-primario solo-rrhh" disabled>Confirmar corte</button>
+          </div>
+          <p id="hx-corte-estado" class="text-sm text-slate-600 mt-3" role="status"></p>
+          <p id="hx-formula" class="text-xs text-slate-500 mt-1"></p>
+        </div>
+        <div class="tarjeta mb-5"><div id="hx-pago-tabla" class="overflow-x-auto scroll-fino"></div></div>
+        <div class="tarjeta">
+          <h3 class="titulo-tarjeta px-5 pt-4">Consultas del personal</h3>
+          <div id="hx-tabla" class="overflow-x-auto scroll-fino"></div>
+        </div>
       </section>
 
       <!-- ===== v4: INDICADORES HISTÓRICOS ===== -->
@@ -901,6 +984,6 @@
     </main>
   </section>
 
-  <script src="app.js?v=4.3.0"></script>
+  <script src="app.js?v=4.4.0"></script>
 </body>
 </html>

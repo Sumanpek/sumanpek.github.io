@@ -15,9 +15,9 @@ const CONFIG = {
   GOOGLE_CLIENT_ID: '110601279842-om0i0kqev5ut2q8quu71v8j82cf1b3hs.apps.googleusercontent.com'
 };
 
-const VERSION = '4.3.0';
+const VERSION = '4.4.0';
 /** Fecha y hora en que se terminó de desarrollar esta versión (se muestra en el aviso de actualización). */
-const VERSION_FECHA = '2026-11-22T14:27:00-04:00';
+const VERSION_FECHA = '2026-12-11T17:54:00-04:00';
 const APP_NOMBRE = 'Sumanpek App';
 const APP_AUTOR = 'Anabel Martínez RRHH';
 const APP_URL = 'https://sumanpek.github.io/';
@@ -72,7 +72,8 @@ const SECCIONES = [
   { id: 'agenda', titulo: 'Agenda', icono: 'calendar-range' },
   { id: 'pedidos', titulo: 'Pedidos', icono: 'package' },
   { id: 'curriculums', titulo: 'Currículums', icono: 'file-user' },
-  { id: 'constancias', titulo: 'Constancias y consultas', icono: 'file-badge' },
+  { id: 'constancias', titulo: 'Constancias', icono: 'file-badge' },
+  { id: 'horas-extra', titulo: 'Horas extra', icono: 'timer' },
   { id: 'materiales', titulo: 'Material faltante', icono: 'wrench' },
   { id: 'clima', titulo: 'Clima laboral', icono: 'smile' },
   { id: 'indicadores', titulo: 'Indicadores históricos', icono: 'chart-line' },
@@ -143,6 +144,15 @@ const num = v => { const n = Number(String(v ?? '').replace(',', '.').trim()); r
 const pad = n => String(n).padStart(2, '0');
 const fechaStr = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const hoyStr = () => fechaStr(new Date());
+/** Lee la fecha y hora de Caracas, incluso desde un teléfono en otra zona horaria. */
+function momentoCaracas() {
+  const formato = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Caracas', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const servidor = new Date(S.sesion?.hoy + 'T' + S.sesion?.horaServidor + '-04:00').getTime();
+  const ahora = Number.isFinite(servidor) && S.sesionT ? new Date(servidor + Math.max(0, Date.now() - S.sesionT)) : new Date();
+  const p = Object.fromEntries(formato.formatToParts(ahora).map(x => [x.type, x.value]));
+  return { fecha: p.year + '-' + p.month + '-' + p.day, minutos: Number(p.hour) * 60 + Number(p.minute) };
+}
 const aFecha = s => new Date(String(s).slice(0, 10) + 'T12:00:00');
 const sumarDias = (s, n) => { const d = aFecha(s); d.setDate(d.getDate() + n); return fechaStr(d); };
 const diaSemana = s => { const d = aFecha(s).getDay(); return d === 0 ? 7 : d; };
@@ -275,6 +285,7 @@ function mostrarVista(id) {
 }
 
 function abrirModal({ titulo, cuerpo, pie = '', ancho = 'sm:max-w-2xl', volver = null }) {
+  terminarCamaraDomingo();
   const caja = $('#modal-caja');
   caja.className = `bg-white w-full sm:rounded-2xl rounded-t-2xl shadow-2xl flex flex-col max-h-[94vh] ${ancho}`;
   $('#modal-titulo').textContent = titulo;
@@ -289,6 +300,7 @@ function abrirModal({ titulo, cuerpo, pie = '', ancho = 'sm:max-w-2xl', volver =
 }
 
 function cerrarModal() {
+  terminarCamaraDomingo();
   $('#modal').classList.add('hidden');
   document.body.style.overflow = '';
   S.modalVolver = null;
@@ -378,7 +390,8 @@ const LECTURAS = new Set(['sesion', 'pendientes', 'miHistorial', 'misSolicitudes
   'descargarDocumento', 'descargarSoporte', 'estadoAcceso', 'misPermisos', 'ajustes',
   'planificacion', 'miAgenda', 'curriculums', 'descargarCurriculum', 'ayuda', 'descargarManual', 'auditoria', 'misNotificaciones', 'pushConfig',
   'alertasMaterial', 'misConsultasExtra', 'consultasExtra', 'pedidos', 'encuestas', 'resultadosEncuesta', 'misEncuestas', 'misConstancias', 'constancias', 'descargarConstancia', 'descargarCedulaCV',
-  'reporteMaterial', 'encuestasClientes', 'calcularResponsabilidad', 'produccionMes']);
+  'reporteMaterial', 'encuestasClientes', 'calcularResponsabilidad', 'produccionMes', 'desempenoMes',
+  'graficoEntradas', 'horasExtraPeriodo', 'descargarPruebaDomingo']);
 
 async function api(action, payload = {}, { silencioso = false, texto = 'Cargando…' } = {}) {
   if (S.versionDesigual && !LECTURAS.has(action)) {
@@ -573,7 +586,7 @@ async function alVolverALaApp() {
 
 /** El token de Google dura 1 hora: al volver después de eso, se renueva con el inicio automático. */
 function reautenticar() {
-  olvidarToken(); S.sesion = null; S.store = null;
+  olvidarToken(); S.sesion = null; S.store = null; S.identidadBloquesEmp = null;
   cerrarModal();
   mostrarLogin('Tu sesión venció. Vuelve a iniciar sesión con Google.');
 }
@@ -581,6 +594,7 @@ function reautenticar() {
 function cerrarSesion(msg = '') {
   clearInterval(S.pendTimer); S.pendTimer = null;
   S.token = null; S.sesion = null; S.store = null; S.versionDesigual = null;
+  S.identidadBloquesEmp = null;
   $('#franja-version').classList.add('hidden'); document.body.style.paddingTop = '';
   document.documentElement.style.setProperty('--franja', '0px'); S.catalogoListo = false; S.empleados = []; S.permisos = []; S.evaluaciones = [];
   olvidarToken();
@@ -632,7 +646,7 @@ async function mostrarAcceso() {
       <div><label class="etiqueta">Sexo *</label><select name="Sexo" class="campo" required>${opciones(OPC_SEXO, '', 'Selecciona…')}</select></div>
       <div><label class="etiqueta">Departamento *</label><select name="Departamento" class="campo" required>${deptos}</select></div>
       <div><label class="etiqueta">Teléfono (opcional)</label><input name="Telefono" type="tel" inputmode="tel" data-tel class="campo" maxlength="20" placeholder="0412-1234567" autocomplete="tel"></div>
-      <button type="button" data-acc="enviar-acceso" class="btn-primario w-full !mt-5"><i data-lucide="send" class="w-4 h-4"></i>Enviar solicitud</button>
+      <button type="button" data-acc="enviar-acceso" class="btn-primario min-h-[44px] w-full !mt-5"><i data-lucide="send" class="w-4 h-4"></i>Enviar solicitud</button>
     </form>${otraCuenta}`;
   iconos();
 }
@@ -652,7 +666,7 @@ async function enviarAcceso() {
 /* ======================= 7. MARCAJE DE ASISTENCIA ======================= */
 function mostrarMarcaje(tab = S.tabEmp || 'asistencia') {
   const s = S.sesion;
-  mostrarVista('v-marcaje');
+  prepararBloquesEmp();
   S.tabEmp = TABS_EMP.includes(tab) ? tab : 'asistencia';
   fijarHash('#/' + S.tabEmp);
   $('#mc-nombre').textContent = s.nombre;
@@ -667,9 +681,7 @@ function mostrarMarcaje(tab = S.tabEmp || 'asistencia') {
   pintarEmpleadoMes();
   pintarDeptoMes();
   iniciarReloj();
-  cargarHistorial();
-  cargarMisSolicitudes();
-  cargarMisPermisos();
+  mostrarVista('v-marcaje');
   pintarAvisoNotificaciones();
   if (s.empleadoId) verificarUbicacion(true);
   cambiarTabEmp(S.tabEmp, { primera: true });
@@ -860,11 +872,11 @@ async function archivoParaEnviar(file) {
   return { nombre: f.name, mimeType: f.type || 'application/octet-stream', base64: await leerBase64(f) };
 }
 
-function camposMarcajeHTML({ conModo = true, min = '', fecha = '', entrada = '', salida = '', justificativo = '', detalle = '', etiquetaDetalle = 'Detalle' } = {}) {
+function camposMarcajeHTML({ conModo = true, min = '', max = hoyStr(), fecha = '', entrada = '', salida = '', justificativo = '', detalle = '', etiquetaDetalle = 'Detalle' } = {}) {
   const radio = (v, t, chk) => `<label class="cursor-pointer"><input type="radio" name="modo" value="${v}" class="peer sr-only" ${chk ? 'checked' : ''}>
     <span class="block text-center rounded-xl border border-slate-300 px-2 py-2.5 text-xs font-semibold text-slate-600 peer-checked:bg-navy-900 peer-checked:text-white peer-checked:border-navy-900">${t}</span></label>`;
   return `
-    <div><label class="etiqueta">Fecha *</label><input name="fecha" type="date" class="campo" required ${min ? `min="${min}"` : ''} max="${hoyStr()}" value="${esc(fecha)}">
+    <div><label class="etiqueta">Fecha *</label><input name="fecha" type="date" class="campo" required ${min ? `min="${min}"` : ''} max="${esc(max)}" value="${esc(fecha)}">
       ${min ? `<p class="text-xs text-slate-400 mt-1">Puedes elegir desde el ${fmtFecha(min)} hasta hoy.</p>` : ''}</div>
     ${conModo ? `<div><label class="etiqueta">¿Qué necesitas registrar? *</label><div class="grid grid-cols-3 gap-2">
       ${radio('ambos', 'Entrada y salida', true)}${radio('entrada', 'Solo entrada', false)}${radio('salida', 'Solo salida', false)}</div></div>` : ''}
@@ -880,12 +892,12 @@ function camposMarcajeHTML({ conModo = true, min = '', fecha = '', entrada = '',
 }
 
 function formSolicitud() {
-  const s = S.sesion, hoy = hoyStr(), min = sumarDias(hoy, -s.diasMaxManual);
+  const s = S.sesion, hoy = momentoCaracas().fecha, min = sumarDias(hoy, -s.diasMaxManual);
   abrirModal({
     titulo: 'Solicitar marcaje manual',
-    cuerpo: `<form id="f-solicitud" class="space-y-4">${camposMarcajeHTML({ min, fecha: sumarDias(hoy, -1) })}
+    cuerpo: `<form id="f-solicitud" class="space-y-4">${camposMarcajeHTML({ min, max: hoy, fecha: hoy })}
       <p class="text-xs text-slate-500 bg-slate-50 rounded-xl p-3">Tu solicitud quedará <b>pendiente</b> hasta que Recursos Humanos la apruebe. Solo se aceptan fechas y horas pasadas.</p></form>`,
-    pie: `<button data-acc="cancelar-modal" class="btn-sec">Cancelar</button><button data-acc="enviar-solicitud" class="btn-primario"><i data-lucide="send" class="w-4 h-4"></i>Enviar solicitud</button>`
+    pie: `<button data-acc="cancelar-modal" class="btn-sec">Cancelar</button><button data-acc="enviar-solicitud" class="btn-primario min-h-[44px]"><i data-lucide="send" class="w-4 h-4"></i>Enviar solicitud</button>`
   });
   const form = $('#f-solicitud');
   const modo = () => {
@@ -905,8 +917,9 @@ async function enviarSolicitud() {
   const m = form.querySelector('[name=modo]:checked').value;
   const d = { fecha: form.fecha.value, justificativo: form.justificativo.value, detalle: form.detalle.value.trim(),
     entrada: m !== 'salida' ? form.entrada.value : '', salida: m !== 'entrada' ? form.salida.value : '' };
-  const ahora = new Date(), minAhora = ahora.getHours() * 60 + ahora.getMinutes();
-  if (d.fecha === hoyStr() && [d.entrada, d.salida].some(h => h && minutos(h) > minAhora)) return toast('Solo puedes registrar horas que ya pasaron.', 'aviso');
+  const ahora = momentoCaracas();
+  if (diaSemana(d.fecha) === 7) return toast('Los domingos se marcan con GPS y una foto en vivo.', 'aviso');
+  if (d.fecha === ahora.fecha && [d.entrada, d.salida].some(h => h && minutos(h) > ahora.minutos)) return toast('Solo puedes registrar horas que ya pasaron.', 'aviso');
   if (d.entrada && d.salida && minutos(d.salida) <= minutos(d.entrada)) return toast('La salida debe ser posterior a la entrada.', 'aviso');
   try {
     cargando(true, 'Preparando soporte…');
@@ -941,10 +954,14 @@ async function cargarMisSolicitudes() {
 
 function iniciarReloj() {
   detenerReloj();
+  const formatoHora = new Intl.DateTimeFormat('es-VE', { timeZone: 'America/Caracas', hourCycle: 'h23',
+    hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const formatoFecha = new Intl.DateTimeFormat('es-VE', { timeZone: 'America/Caracas', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   const pinta = () => {
-    const d = new Date();
-    $('#mc-reloj').textContent = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-    $('#mc-fecha').textContent = d.toLocaleDateString('es-VE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    const servidor = new Date(S.sesion?.hoy + 'T' + S.sesion?.horaServidor + '-04:00').getTime();
+    const instante = Number.isFinite(servidor) && S.sesionT ? new Date(servidor + Math.max(0, Date.now() - S.sesionT)) : new Date();
+    $('#mc-reloj').textContent = formatoHora.format(instante);
+    $('#mc-fecha').textContent = formatoFecha.format(instante);
   };
   pinta();
   S.reloj = setInterval(pinta, 1000);
@@ -966,12 +983,14 @@ function pintarEstadoMarcaje(bloqueado = false) {
     const tarde = num(r.MinRetraso) > 0;
     clase = tarde ? 'bg-amber-50 text-amber-800 border border-amber-200' : 'bg-emerald-50 text-emerald-800 border border-emerald-200';
     html = `Entrada registrada a las <b>${fmtHora(r.Entrada)}</b>${tarde ? ` · ${fmtMin(r.MinRetraso)} de retraso` : ' · a tiempo'}`;
-    puedeS = true;
+    puedeS = r.EstadoDomingo !== 'Rechazado';
   } else {
     clase = 'bg-marca-50 text-marca-800 border border-marca-200';
     html = `Jornada completa: <b>${fmtHora(r.Entrada)}</b> → <b>${fmtHora(r.Salida)}</b> · ${fmtMin(r.MinTrabajados)}` +
       (num(r.MinExtra) > 0 ? ` · ${fmtMin(r.MinExtra)} extra` : '');
   }
+  if (r?.EstadoDomingo) html += ' · Domingo ' + esc(r.EstadoDomingo === 'Pendiente' ? 'pendiente de RRHH' : r.EstadoDomingo.toLowerCase());
+  else if (s.empleadoId && !r?.Entrada && diaSemana(momentoCaracas().fecha) === 7) html += ' El domingo exige una foto en vivo y el motivo para cada marcaje.';
   el.className = 'mt-5 rounded-xl px-4 py-3 text-sm font-medium ' + clase;
   el.innerHTML = html;
   bE.disabled = bloqueado || !puedeE;
@@ -1030,25 +1049,96 @@ async function verificarUbicacion(silencioso = false) {
   }
 }
 
-async function marcar(tipo) {
-  const g = S.sesion.geocerca;
-  pintarEstadoMarcaje(true);
-  pintarGeo('Obteniendo tu ubicación GPS…');
+/** Detiene la cámara al cerrar la captura y devuelve el resultado al marcaje. */
+function terminarCamaraDomingo(resultado = null) {
+  const captura = S.camaraDomingo;
+  if (!captura) return;
+  S.camaraDomingo = null;
+  captura.flujo?.getTracks().forEach(t => t.stop());
+  captura.resolver(resultado);
+}
+
+/** Abre una captura en vivo con cámara y motivo para una entrada o salida dominical. */
+function abrirCamaraDomingo(tipo) {
+  abrirModal({
+    titulo: tipo === 'ENTRADA' ? 'Entrada del domingo' : 'Salida del domingo',
+    ancho: 'sm:max-w-lg',
+    cuerpo: `<div class="space-y-3"><video id="domingo-video" autoplay playsinline muted class="w-full max-h-56 rounded-xl bg-slate-900"></video>
+      <p id="domingo-camara-estado" class="text-sm text-slate-600" role="status">Abriendo la cámara…</p>
+      <label for="domingo-motivo" class="etiqueta">Motivo detallado del trabajo</label>
+      <textarea id="domingo-motivo" rows="3" maxlength="500" class="campo" placeholder="Describe el trabajo que viniste a realizar."></textarea></div>`,
+    pie: '<button data-acc="cancelar-modal" class="btn-sec">Cancelar</button><button id="domingo-capturar" data-acc="capturar-domingo" class="btn-primario min-h-[44px]" disabled>Capturar y marcar</button>'
+  });
+  return new Promise(resolver => {
+    const captura = { resolver, flujo: null };
+    S.camaraDomingo = captura;
+    activarCamaraDomingo(captura, tipo);
+  });
+}
+
+/** Enciende la cámara y suelta el permiso si el modal se cerró mientras se pedía. */
+async function activarCamaraDomingo(captura, tipo) {
   try {
+    const flujo = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+    if (S.camaraDomingo !== captura) { flujo.getTracks().forEach(t => t.stop()); return; }
+    captura.flujo = flujo;
+    const video = $('#domingo-video');
+    video.srcObject = flujo;
+    await video.play();
+    if (S.camaraDomingo !== captura) return;
+    $('#domingo-camara-estado').textContent = 'Cuando la imagen esté lista, captura para marcar con GPS.';
+    $('#domingo-capturar').disabled = false;
+  } catch (err) {
+    if (S.camaraDomingo !== captura) return;
+    $('#domingo-camara-estado').textContent = 'No se pudo abrir la cámara. Revisa el permiso de cámara e inténtalo otra vez.';
+    captura.flujo?.getTracks().forEach(t => t.stop());
+    api('intentoMarcaje', { tipo, motivo: 'No se pudo abrir la cámara del domingo.' }, { silencioso: true }).catch(() => {});
+  }
+}
+
+/** Comprime un fotograma de la cámara para enviarlo junto al marcaje. */
+function capturarDomingo() {
+  const video = $('#domingo-video'), motivo = $('#domingo-motivo').value.trim().replace(/\s+/g, ' ');
+  if (motivo.length < 10 || motivo.length > 500) return toast('Describe el motivo entre 10 y 500 caracteres.', 'aviso');
+  if (!S.camaraDomingo?.flujo?.active || !video.videoWidth) return toast('Espera a que aparezca la imagen de la cámara.', 'aviso');
+  const escala = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(video.videoWidth * escala); canvas.height = Math.round(video.videoHeight * escala);
+  canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+  let base64 = canvas.toDataURL('image/jpeg', 0.72).split(',')[1];
+  if (base64?.length > 1300000) base64 = canvas.toDataURL('image/jpeg', 0.5).split(',')[1];
+  if (!base64 || base64.length > 1300000) return toast('Intenta capturar la foto otra vez.', 'aviso');
+  terminarCamaraDomingo({ motivo, foto: { nombre: 'captura.jpg', base64 } });
+  cerrarModal();
+}
+
+async function marcar(tipo) {
+  const sesion = S.sesion, g = sesion.geocerca;
+  pintarEstadoMarcaje(true);
+  try {
+    const domingo = diaSemana(momentoCaracas().fecha) === 7;
+    const intento = domingo ? await api('prepararMarcajeDomingo', { tipo }, { silencioso: true }) : null;
+    if (S.sesion !== sesion) return;
+    const soporte = intento ? await abrirCamaraDomingo(tipo) : null;
+    if (domingo && !soporte) return;
+    pintarGeo('Obteniendo tu ubicación GPS…');
     const p = await obtenerPosicion(g.precisionMax, 15000);
     const { latitude: lat, longitude: lng, accuracy } = p.coords;
     const d = Math.round(distanciaMetros(lat, lng, g.lat, g.lng));
     pintarGeo(`Ubicación obtenida · ${d} m de la empresa (±${Math.round(accuracy)} m)`, d <= g.radio && accuracy <= g.precisionMax ? 'ok' : 'aviso');
     // El servidor valida distancia y precisión y deja constancia de cada rechazo en el registro de actividad
-    const r = await api('marcar', { tipo, lat, lng, precision: accuracy }, { texto: tipo === 'ENTRADA' ? 'Registrando entrada…' : 'Registrando salida…' });
+    if (S.sesion !== sesion) return;
+    const r = await api('marcar', { tipo, lat, lng, precision: accuracy, ...intento, ...soporte }, { texto: tipo === 'ENTRADA' ? 'Registrando entrada…' : 'Registrando salida…' });
+    if (S.sesion !== sesion) return;
     S.sesion.marcajeHoy = r.registro;
-    const extra = tipo === 'ENTRADA'
+    const extra = r.registro.EstadoDomingo ? ' · Pendiente de RRHH' : tipo === 'ENTRADA'
       ? (num(r.minRetraso) > 0 ? ` (${fmtMin(r.minRetraso)} de retraso)` : ' ¡A tiempo!')
       : (num(r.minExtra) > 0 ? ` (${fmtMin(r.minExtra)} extra)` : '');
     toast(`${tipo === 'ENTRADA' ? 'Entrada' : 'Salida'} registrada a las ${fmtHora(r.hora)}${extra}`, 'ok', 6000);
     if (navigator.vibrate) navigator.vibrate(150);
     cargarHistorial();
   } catch (e) {
+    if (S.sesion !== sesion) return;
     const msg = `No se registró tu ${tipo === 'ENTRADA' ? 'entrada' : 'salida'}. ${e.message}`;
     pintarGeo(msg, 'error');
     toast(msg, 'error', 9000);
@@ -1070,8 +1160,9 @@ async function cargarHistorial() {
         <div>
           <p class="text-sm font-semibold cap1">${esc(fmtFechaCorta(a.Fecha))}</p>
           <p class="text-xs text-slate-500">${fmtHora(a.Entrada)} → ${fmtHora(a.Salida)}${a.MinTrabajados ? ' · ' + fmtMin(a.MinTrabajados) : ''}${a.Origen && a.Origen !== 'GPS' ? ' · ' + esc(a.Justificativo || 'manual') : ''}</p>
+          ${a.ComentarioDomingo ? `<p class="mt-1 text-xs text-slate-600">${esc(a.ComentarioDomingo)}</p>` : ''}
         </div>
-        ${num(a.MinRetraso) > 0 ? `<span class="insignia bg-amber-100 text-amber-700">+${Math.round(num(a.MinRetraso))} min</span>` : '<span class="insignia bg-emerald-100 text-emerald-700">A tiempo</span>'}
+        ${a.EstadoDomingo ? insigniaEstado(a.EstadoDomingo) : num(a.MinRetraso) > 0 ? `<span class="insignia bg-amber-100 text-amber-700">+${Math.round(num(a.MinRetraso))} min</span>` : '<span class="insignia bg-emerald-100 text-emerald-700">A tiempo</span>'}
       </div>`).join('');
   } catch (e) {
     cont.innerHTML = `<p class="px-5 py-6 text-sm text-rose-600 text-center">${esc(e.message)}</p>`;
@@ -1094,6 +1185,7 @@ function mostrarAdmin() {
   $('#ad-rol-movil').textContent = rolTxt;
   pintarAvatarPropio();
 
+  construirNavegacion();
   pintarSelectoresDepto();
   $('#emp-estado').innerHTML = opciones(s.catalogos.estados, '', 'Todos los estados');
   $('#per-tipo').innerHTML = opciones(s.catalogos.tiposPermiso, '', 'Todos los tipos');
@@ -1115,7 +1207,7 @@ function pintarSelectoresDepto() {
 /* ---------- Menú lateral agrupado (v4.2.1) ---------- */
 /** Categorías del menú lateral. Dashboard queda suelto arriba; el resto se pliega por grupo. */
 const GRUPOS_MENU = [
-  { id: 'personal', titulo: 'Personal', secciones: ['empleados', 'asistencia', 'permisos', 'evaluaciones', 'curriculums', 'constancias'] },
+  { id: 'personal', titulo: 'Personal', secciones: ['empleados', 'asistencia', 'permisos', 'evaluaciones', 'curriculums', 'constancias', 'horas-extra'] },
   { id: 'operacion', titulo: 'Operación', secciones: ['tareas', 'agenda', 'pedidos', 'materiales'] },
   { id: 'gestion', titulo: 'Gestión', secciones: ['clima', 'indicadores', 'registro'] },
   { id: 'sistema', titulo: 'Sistema', secciones: ['ajustes', 'ayuda', 'mi-marcaje'] }
@@ -1137,6 +1229,9 @@ function botonMenuHTML(s, movil = false) {
     : `<button data-acc="nav" data-sec="${s.id}" class="nav-item"><i data-lucide="${s.icono}" class="w-5 h-5"></i>${s.titulo}${ins}</button>`;
 }
 
+/** Reserva el banco de currículums al personal de RRHH. */
+function seccionPermitida(id) { return id !== 'curriculums' || esRRHH(); }
+
 function construirNavegacion() {
   const porId = id => SECCIONES.find(s => s.id === id);
   const abiertos = gruposAbiertos();
@@ -1148,11 +1243,11 @@ function construirNavegacion() {
         <span data-total-grupo="${g.id}" class="hidden ml-auto insignia bg-oro-400 text-navy-950">0</span>
         <i data-lucide="chevron-down" class="w-4 h-4 transition-transform ${abierto ? 'rotate-180' : ''}"></i>
       </button>
-      <div data-grupo-items="${g.id}" class="space-y-1 ${abierto ? '' : 'hidden'}">${g.secciones.map(id => botonMenuHTML(porId(id))).join('')}</div></div>`;
+      <div data-grupo-items="${g.id}" class="space-y-1 ${abierto ? '' : 'hidden'}">${g.secciones.filter(seccionPermitida).map(id => botonMenuHTML(porId(id))).join('')}</div></div>`;
   }).join('');
   // En el teléfono el menú es una fila deslizable: se mantiene completo, en el mismo orden
   const orden = ['dashboard'].concat(...GRUPOS_MENU.map(g => g.secciones));
-  $('#nav-movil-items').innerHTML = orden.map(id => botonMenuHTML(porId(id), true)).join('');
+  $('#nav-movil-items').innerHTML = orden.filter(seccionPermitida).map(id => botonMenuHTML(porId(id), true)).join('');
 }
 
 /** Abre o cierra una categoría del menú y lo recuerda. */
@@ -1190,7 +1285,8 @@ const PENDIENTES = [
   { k: 'pedidosPorAutorizar', t: 'Pedidos por autorizar', sec: 'pedidos', icono: 'package' },
   { k: 'pedidosPorRevisar', t: 'Trabajos por revisar', sec: 'pedidos', icono: 'search-check' },
   { k: 'constanciasPendientes', t: 'Constancias', sec: 'constancias', icono: 'file-badge' },
-  { k: 'consultasExtraPendientes', t: 'Consultas de horas extra', sec: 'constancias', icono: 'timer' },
+  { k: 'consultasExtraPendientes', t: 'Consultas de horas extra', sec: 'horas-extra', icono: 'timer' },
+  { k: 'domingosPendientes', t: 'Domingos por revisar', sec: 'asistencia', icono: 'camera' },
   { k: 'materialPendiente', t: 'Material faltante', sec: 'materiales', icono: 'wrench' },
   { k: 'postulacionesNuevas', t: 'Postulaciones nuevas', sec: 'curriculums', icono: 'file-user' }
 ];
@@ -1198,12 +1294,13 @@ const PENDIENTES = [
 /** Pasa los contadores de la sesión a las insignias del menú y a la franja del dashboard. */
 function aplicarPendientes() {
   const s = S.sesion || {};
-  actualizarInsignia(s.solicitudesPendientes || 0);
+  actualizarInsignia((s.solicitudesPendientes || 0) + (s.domingosPendientes || 0));
   actualizarInsignia(s.accesosPendientes || 0, 'empleados');
   actualizarInsignia(s.permisosPendientes || 0, 'permisos');
   actualizarInsignia(s.tareasPorAprobar || 0, 'tareas');
   actualizarInsignia((s.pedidosPorAutorizar || 0) + (s.pedidosPorRevisar || 0), 'pedidos');
-  actualizarInsignia((s.constanciasPendientes || 0) + (s.consultasExtraPendientes || 0), 'constancias');
+  actualizarInsignia(s.constanciasPendientes || 0, 'constancias');
+  actualizarInsignia(s.consultasExtraPendientes || 0, 'horas-extra');
   actualizarInsignia(s.materialPendiente || 0, 'materiales');
   actualizarInsignia(s.postulacionesNuevas || 0, 'curriculums');
   pintarFranjaPendientes();
@@ -1214,7 +1311,7 @@ function pintarFranjaPendientes() {
   const cont = $('#dash-pendientes');
   if (!cont || !S.sesion) return;
   const s = S.sesion;
-  const items = PENDIENTES.map(p => ({ ...p, n: Number(s[p.k]) || 0 }));
+  const items = PENDIENTES.filter(p => !p.sec || seccionPermitida(p.sec)).map(p => ({ ...p, n: Number(s[p.k]) || 0 }));
   if (S.alertasN !== undefined) items.push({ k: 'alertas', t: 'Alertas del dashboard', sec: '', icono: 'triangle-alert', n: S.alertasN });
   // Primero lo que tiene pendientes (en el teléfono se ve sin deslizar); las alertas siempre al final
   items.sort((a, b) => (a.k === 'alertas') - (b.k === 'alertas') || (b.n > 0) - (a.n > 0));
@@ -1253,7 +1350,7 @@ function iniciarSondeoPendientes() {
 
 function navegar(sec) {
   if (sec === 'mi-marcaje') { S.seccion = 'mi-marcaje'; mostrarMarcaje(); return; }
-  if (!$('#s-' + sec)) sec = 'dashboard';
+  if (!$('#s-' + sec) || !seccionPermitida(sec)) sec = 'dashboard';
   S.seccion = sec;
   fijarHash('#/gestion/' + sec);
   if ($('#v-admin').classList.contains('hidden')) { mostrarVista('v-admin'); detenerReloj(); }
@@ -1265,7 +1362,8 @@ function navegar(sec) {
   ({ dashboard: cargarDashboard, empleados: cargarEmpleados, asistencia: cargarAsistencia,
      permisos: cargarPermisos, evaluaciones: cargarEvaluaciones, ajustes: cargarAjustes, tareas: cargarTareas,
      agenda: cargarAgenda, curriculums: cargarCurriculums, registro: cargarRegistro, ayuda: cargarAyuda,
-     pedidos: cargarPedidosAdmin, clima: cargarClima, constancias: cargarConstanciasAdmin, indicadores: cargarIndicadores, materiales: cargarMaterialAdmin })[sec]();
+     pedidos: cargarPedidosAdmin, clima: cargarClima, constancias: cargarConstanciasAdmin, 'horas-extra': cargarHorasExtraAdmin,
+     indicadores: cargarIndicadores, materiales: cargarMaterialAdmin })[sec]();
   iconos();
 }
 
@@ -1336,10 +1434,12 @@ function ventanaInicial() {
 function aplicarDatos(d) {
   S.empleados = d.empleados; S.permisos = d.permisos; S.evaluaciones = d.evaluaciones;
   S.solicitudes = d.solicitudes || []; S.accesos = d.accesos || [];
-  S.reconocimientos = d.reconocimientos || [];
+  S.domingosPendientes = d.domingosPendientes || [];
+  if (S.sesion?.rol === 'RRHH') S.sesion.domingosPendientes = S.domingosPendientes.length;
+  S.cierresDesempeno = d.cierresDesempeno || [];
   S.catalogoListo = true;
   actualizarInsignia(S.permisos.filter(x => x.Estado === 'Pendiente').length, 'permisos');
-  actualizarInsignia(S.solicitudes.filter(x => x.Estado === 'Pendiente').length);
+  actualizarInsignia(S.solicitudes.filter(x => x.Estado === 'Pendiente').length + S.domingosPendientes.length);
   actualizarInsignia(S.accesos.filter(x => x.Estado === 'Pendiente').length, 'empleados');
 }
 
@@ -1802,7 +1902,7 @@ function pintarAlertas(depto, q) {
     item('user-plus', 'ambar', `Solicitud de acceso: ${x.Nombres} ${x.Apellidos}`, `${x.Departamento} · ${x.Email}`, '', 'data-acc="nav" data-sec="empleados"'));
   const ses = S.sesion;
   if (ses.pedidosPorRevisar) item('search-check', ses.revisionAtrasada ? 'rosa' : 'ambar', `${ses.pedidosPorRevisar} trabajo${ses.pedidosPorRevisar === 1 ? '' : 's'} por revisar`, ses.revisionAtrasada ? `${ses.revisionAtrasada} lleva${ses.revisionAtrasada === 1 ? '' : 'n'} más de ${ses.horasRevision} h esperando: la producción está detenida` : 'Revísalos para que el pedido pase al siguiente departamento', '', 'data-acc="nav" data-sec="pedidos"');
-  if (ses.consultasExtraPendientes) item('timer', 'ambar', `${ses.consultasExtraPendientes} consulta${ses.consultasExtraPendientes === 1 ? '' : 's'} de horas extra`, 'Personas que quieren conocer su saldo', '', 'data-acc="nav" data-sec="constancias"');
+  if (ses.consultasExtraPendientes) item('timer', 'ambar', `${ses.consultasExtraPendientes} consulta${ses.consultasExtraPendientes === 1 ? '' : 's'} de horas extra`, 'Personas que pidieron consultar sus horas extra', '', 'data-acc="nav" data-sec="horas-extra"');
   if (ses.materialPendiente) item('wrench', 'ambar', `${ses.materialPendiente} alerta${ses.materialPendiente === 1 ? '' : 's'} de material faltante`, 'Departamentos que necesitan material', '', 'data-acc="nav" data-sec="materiales"');
   if (ses.pedidosPorAutorizar) item('package', 'ambar', `${ses.pedidosPorAutorizar} pedido${ses.pedidosPorAutorizar === 1 ? '' : 's'} por autorizar`, 'Ventas espera tu autorización para pasar a producción', '', 'data-acc="nav" data-sec="pedidos"');
   if (ses.constanciasPendientes) item('file-badge', 'ambar', `${ses.constanciasPendientes} constancia${ses.constanciasPendientes === 1 ? '' : 's'} por aprobar`, 'Solicitadas desde la app', '', 'data-acc="nav" data-sec="constancias"');
@@ -2229,7 +2329,7 @@ function expEvaluaciones({ empleado: e, evaluaciones }) {
   const filas = evaluaciones.length ? `<div class="tarjeta overflow-x-auto"><table class="tabla"><thead><tr><th>Período</th>${GRUPOS_EVAL().map(g => `<th class="text-right">${g}</th>`).join('')}<th class="text-right">Promedio</th><th>Comentarios</th><th class="no-print"></th></tr></thead><tbody>
     ${evaluaciones.map(v => `<tr><td class="font-medium"><button data-acc="ver-eval" data-id="${esc(v.ID)}" class="hover:text-marca-700 text-left cap1">${esc(fmtPeriodo(v.Periodo))}</button></td>${GRUPOS_EVAL().map(g => { const x = promGrupo(v, g); return `<td class="text-right ${colorPuntaje(x)}">${x === null ? '—' : fmtNum(x)}</td>`; }).join('')}
       <td class="text-right font-extrabold ${colorPuntaje(num(v.Promedio))}">${esc(v.Promedio)}</td><td class="envolver text-xs text-slate-500">${esc(v.Comentarios)}</td>
-      <td class="no-print solo-rrhh"><button data-acc="borrar-eval" data-id="${esc(v.ID)}" class="btn-fantasma btn-sm text-rose-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button></td></tr>`).join('')}
+      <td class="no-print solo-rrhh">${v.Cerrada ? 'Mes cerrado' : `<button data-acc="borrar-eval" data-id="${esc(v.ID)}" class="btn-fantasma btn-sm text-rose-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`}</td></tr>`).join('')}
     </tbody></table></div>` : '<p class="text-center text-sm text-slate-400 py-8">Sin evaluaciones registradas.</p>';
   return `<div class="flex justify-end mb-3"><button data-acc="nueva-eval" data-emp="${esc(e.ID)}" class="btn-primario btn-sm solo-rrhh no-print"><i data-lucide="plus" class="w-4 h-4"></i>Nueva evaluación</button></div>${filas}`;
 }
@@ -2316,11 +2416,11 @@ async function subirDocumento(empId) {
 const verDocumento = id => abrirArchivo('descargarDocumento', id);
 const verSoporte = id => abrirArchivo('descargarSoporte', id);
 
-async function abrirArchivo(accion, id) {
+async function abrirArchivo(accion, id, datos = {}) {
   const ventana = window.open('', '_blank');
   if (ventana) ventana.document.write('<p style="font-family:sans-serif;padding:24px;color:#475569">Cargando documento…</p>');
   try {
-    const d = await api(accion, { id }, { texto: 'Descargando documento…' });
+    const d = await api(accion, { id, ...datos }, { texto: 'Descargando documento…' });
     const bytes = Uint8Array.from(atob(d.base64), c => c.charCodeAt(0));
     const blob = new Blob([bytes], { type: d.mimeType });
     if (ventana && /^(application\/pdf|image\/|text\/plain)/.test(d.mimeType)) {
@@ -2369,6 +2469,8 @@ async function cargarAsistencia(forzar = false) {
     tarjetaKPI('log-out', 'Sin salida', sinSalida, 'Jornadas pasadas sin marcar salida', 'rosa'),
     tarjetaKPI('hourglass', 'Horas extra (netas)', fmtHoras(extra), `Retraso acumulado: ${fmtHoras(lista.reduce((s, a) => s + num(a.MinRetraso), 0))}`, 'violeta')
   ].join('');
+  prepararGraficoEntradas(f, ids);
+  pintarRevisionDomingos(asistencia);
 
   renderTabla('asis-tabla', 't-asistencia', [
     { t: 'Fecha', v: a => `<span class="cap1 whitespace-nowrap">${esc(fmtFechaCorta(a.Fecha))}</span>`, s: a => a.Fecha, c: a => a.Fecha },
@@ -2377,7 +2479,7 @@ async function cargarAsistencia(forzar = false) {
     { t: 'Departamento', v: a => esc(a._e.Departamento || '—'), s: a => a._e.Departamento || '', c: a => a._e.Departamento || '' },
     { t: 'Entrada', v: a => `<b>${fmtHora(a.Entrada)}</b>`, s: a => a.Entrada, c: a => a.Entrada },
     { t: 'Salida', v: a => a.Salida ? `<b>${fmtHora(a.Salida)}</b>` : (a.Fecha < hoyStr() ? '<span class="insignia bg-rose-100 text-rose-700">Sin salida</span>' : '<span class="text-slate-400">—</span>'), s: a => a.Salida, c: a => a.Salida },
-    { t: 'Retraso', v: a => num(a.MinRetraso) > 0 ? `<span class="text-amber-600 font-semibold">${fmtMin(a.MinRetraso)}</span>` : '<span class="text-emerald-600">A tiempo</span>', s: a => num(a.MinRetraso), c: a => Math.round(num(a.MinRetraso)) },
+    { t: 'Retraso', v: a => a.EstadoDomingo ? insigniaEstado(a.EstadoDomingo) : num(a.MinRetraso) > 0 ? `<span class="text-amber-600 font-semibold">${fmtMin(a.MinRetraso)}</span>` : '<span class="text-emerald-600">A tiempo</span>', s: a => num(a.MinRetraso), c: a => Math.round(num(a.MinRetraso)) },
     { t: 'Trabajado', v: a => a.MinTrabajados ? fmtMin(a.MinTrabajados) : '—', s: a => num(a.MinTrabajados), c: a => hCSV(a.MinTrabajados) },
     { t: 'Extra', v: a => num(a.MinExtra) > 0 || num(a.MinExtraBruto) > 0 ? `<b class="text-navy-700" title="${num(a.MinExtraBruto) !== num(a.MinExtra) ? esc(`Brutas: ${fmtMin(a.MinExtraBruto)} − retraso ${fmtMin(a.MinRetraso)}`) : ''}">${fmtMin(a.MinExtra)}</b>${num(a.MinExtraBruto) > num(a.MinExtra) ? '<span class="block text-[10px] text-slate-400">compensado</span>' : ''}` : '—', s: a => num(a.MinExtra), c: a => hCSV(a.MinExtra) },
     { t: 'Extra bruta', v: a => esc(a.MinExtraBruto), c: a => hCSV(a.MinExtraBruto), cls: 'hidden' },
@@ -2385,8 +2487,143 @@ async function cargarAsistencia(forzar = false) {
     { t: 'Ubicación', v: a => a.Origen === 'MANUAL' ? '<span class="text-xs text-slate-400">Manual</span>' : `<span class="text-xs text-slate-500 whitespace-nowrap">${a.DistEntrada ? esc(a.DistEntrada) + ' m' : '—'}${a.DistSalida ? ' / ' + esc(a.DistSalida) + ' m' : (a.Origen === 'GPS+MANUAL' ? ' / manual' : '')}</span>`, c: a => a.Origen === 'GPS' ? `${a.DistEntrada} m` : a.Origen },
     { t: 'Justificativo', v: a => insigniaJustificativo(a), s: a => a.Justificativo || '', c: a => a.Justificativo },
     { t: 'Observación', v: a => esc(a.Observacion), c: a => a.Observacion, cls: 'hidden' },
-    { t: '', v: a => `<div class="flex justify-end gap-1 no-print solo-rrhh"><button data-acc="marcaje-manual" data-id="${esc(a.ID)}" class="btn-fantasma btn-sm" title="Corregir"><i data-lucide="pencil" class="w-4 h-4"></i></button><button data-acc="borrar-asis" data-id="${esc(a.ID)}" class="btn-fantasma btn-sm text-rose-600" title="Eliminar"><i data-lucide="trash-2" class="w-4 h-4"></i></button></div>`, cls: 'text-right' }
+    { t: '', v: a => diaSemana(a.Fecha) === 7 ? '' : `<div class="flex justify-end gap-1 no-print solo-rrhh"><button data-acc="marcaje-manual" data-id="${esc(a.ID)}" class="btn-fantasma btn-sm" title="Corregir"><i data-lucide="pencil" class="w-4 h-4"></i></button><button data-acc="borrar-asis" data-id="${esc(a.ID)}" class="btn-fantasma btn-sm text-rose-600" title="Eliminar"><i data-lucide="trash-2" class="w-4 h-4"></i></button></div>`, cls: 'text-right' }
   ], lista, { vacio: 'No hay marcajes en este período.' });
+}
+
+/** Conserva la selección individual cuando cambian los filtros de Asistencia. */
+function prepararGraficoEntradas(filtro, ids) {
+  const selector = $('#asis-graf-empleado'), anterior = selector.value;
+  const personas = S.empleados.filter(e => ids.has(e.ID)).sort(ordenarNombre);
+  const elegido = personas.some(e => e.ID === anterior) ? anterior : personas.length === 1 ? personas[0].ID : '';
+  selector.innerHTML = opciones(personas.map(e => ({ v: e.ID, t: nombreCompleto(e) })), elegido, 'Selecciona a una persona');
+  selector.onchange = () => cargarGraficoEntradas(filtro, selector.value);
+  cargarGraficoEntradas(filtro, elegido);
+}
+
+/** Dibuja las dos series con su salvedad por fecha. */
+async function cargarGraficoEntradas(f, empleadoId) {
+  const peticion = S.grafEntradasPeticion = (S.grafEntradasPeticion || 0) + 1;
+  const nota = $('#asis-graf-nota'), caja = $('#asis-graf-caja');
+  caja.classList.add('hidden');
+  if (!empleadoId) { nota.textContent = 'Selecciona a una persona para comparar sus entradas.'; return; }
+  nota.textContent = 'Cargando entradas…';
+  try {
+    const dias = await api('graficoEntradas', { empleadoId, desde: f.desde, hasta: f.hasta }, { silencioso: true });
+    if (S.grafEntradasPeticion !== peticion || S.seccion !== 'asistencia') return;
+    const conHora = dias.some(d => d.esperada !== null || d.real !== null);
+    const avisos = Array.from(new Set(dias.map(d => d.nota).filter(Boolean)));
+    nota.textContent = [conHora ? 'La entrada esperada se basa en el horario vigente.' : 'No hay horas de entrada para graficar en este período.', ...avisos].join(' ');
+    if (!conHora) return;
+    caja.classList.remove('hidden');
+    const hora = v => `${pad(Math.floor(Math.round(v) / 60))}:${pad(Math.round(v) % 60)}`;
+    grafico('asis-graf', {
+      type: 'line',
+      data: {
+        labels: dias.map(d => fmtFechaCorta(d.fecha)),
+        datasets: [
+          { label: 'Entrada real', data: dias.map(d => d.real), borderColor: PALETA.azul, pointRadius: 3 },
+          { label: 'Entrada esperada', data: dias.map(d => d.esperada), borderColor: PALETA.magenta, borderDash: [6, 4], pointRadius: 3 }
+        ]
+      },
+      options: baseOpciones({ scales: { y: { ticks: { callback: hora } }, x: { grid: { display: false } } },
+        plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: {
+          label: c => `${c.dataset.label}: ${hora(c.parsed.y)}`,
+          footer: puntos => puntos.length ? dias[puntos[0].dataIndex].nota : ''
+        } } } })
+    });
+  } catch (e) {
+    if (S.grafEntradasPeticion === peticion) nota.textContent = e.message;
+  }
+}
+
+/** Muestra los domingos por revisar y las revisiones del período visible. */
+function pintarRevisionDomingos(asistencia) {
+  const candidatos = new Map();
+  [...(S.domingosPendientes || []), ...asistencia.filter(a => a.EstadoDomingo)].forEach(a => candidatos.set(a.ID, a));
+  const lista = Array.from(candidatos.values()).sort((a, b) => b.Fecha.localeCompare(a.Fecha));
+  const panel = $('#domingo-revision');
+  panel.classList.toggle('hidden', !lista.length || S.sesion.rol !== 'RRHH');
+  if (S.sesion.rol !== 'RRHH' || !lista.length) { $('#domingo-tabla').innerHTML = ''; return; }
+  S.domingosRevision = candidatos;
+  renderTabla('domingo-tabla', 't-domingos', [
+    { t: 'Fecha', v: a => fmtFecha(a.Fecha) },
+    { t: 'Persona', v: a => esc(nombreCompleto(empPorId(a.EmpleadoID)) || a.EmpleadoID) },
+    { t: 'Marcaje', v: a => `${fmtHora(a.Entrada)} → ${fmtHora(a.Salida)}` },
+    { t: 'Estado', v: a => insigniaEstado(a.EstadoDomingo) },
+    { t: '', v: a => `<button data-acc="ver-domingo" data-id="${esc(a.ID)}" class="btn-sec btn-sm">Ver ${a.EstadoDomingo === 'Pendiente' ? 'y revisar' : 'soportes'}</button>` }
+  ], lista, { pie: false });
+}
+
+/** Presenta motivos y pruebas por separado para que RRHH pueda revisar el intervalo. */
+function verDomingo(id) {
+  const a = S.domingosRevision?.get(id);
+  if (!a) return;
+  const prueba = (clave, titulo) => `<button data-acc="prueba-domingo" data-id="${esc(id)}" data-prueba="${clave}" class="btn-sec btn-sm">${titulo}</button>`;
+  const puedeAprobar = a.EstadoDomingo === 'Pendiente' && a.Salida && a.TieneFotoEntrada && a.TieneFotoSalida;
+  abrirModal({
+    titulo: 'Marcaje del domingo · ' + fmtFecha(a.Fecha),
+    cuerpo: `<div class="space-y-3"><p><b>${esc(nombreCompleto(empPorId(a.EmpleadoID)))}</b> · ${insigniaEstado(a.EstadoDomingo)}</p>
+      <div><p class="text-sm"><b>Entrada ${fmtHora(a.Entrada)}</b> · ${esc(a.MotivoEntradaDomingo || '—')}</p>${a.TieneFotoEntrada ? prueba('entrada', 'Ver foto de entrada') : ''}</div>
+      <div><p class="text-sm"><b>Salida ${fmtHora(a.Salida)}</b> · ${esc(a.MotivoSalidaDomingo || '—')}</p>${a.TieneFotoSalida ? prueba('salida', 'Ver foto de salida') : ''}</div>
+      ${a.MotivoExcepcionDomingo ? `<p class="text-sm"><b>Motivo excepcional</b> · ${esc(a.MotivoExcepcionDomingo)}</p>` : ''}
+      <div class="flex flex-wrap gap-2">${Array.from({ length: a.CantidadSoportesDomingo || 0 }, (_, i) => prueba('soporte-' + i, 'Ver soporte ' + (i + 1))).join('')}</div>
+      ${a.ComentarioDomingo ? `<p class="text-sm">${esc(a.ComentarioDomingo)}</p>` : ''}</div>`,
+    pie: `<button data-acc="cerrar-modal" class="btn-sec">Cerrar</button>
+      ${a.EstadoDomingo !== 'Aprobado' ? `<button data-acc="domingo-excepcional" data-id="${esc(id)}" class="btn-sec">Registro excepcional</button>` : ''}
+      ${a.EstadoDomingo === 'Pendiente' ? `<button data-acc="resolver-domingo" data-id="${esc(id)}" data-ok="0" class="btn-sec">Rechazar</button>` : ''}
+      ${puedeAprobar ? `<button data-acc="resolver-domingo" data-id="${esc(id)}" data-ok="1" class="btn-primario">Aprobar</button>` : ''}`
+  });
+}
+
+/** Confirma la revisión del domingo y actualiza asistencia. */
+async function resolverDomingo(id, aprobar) {
+  const comentario = aprobar
+    ? await confirmar('Se reconocerán las horas trabajadas del domingo, descontando las pausas.', { titulo: '¿Aprobar domingo?', boton: 'Aprobar', peligro: false })
+    : await dialogo({ titulo: 'Rechazar marcaje del domingo', mensaje: 'La persona recibirá tu explicación.', conTexto: true, boton: 'Rechazar', peligro: true });
+  if (!comentario) return;
+  try {
+    await api('resolverDomingo', { id, aprobar, comentario: aprobar ? '' : comentario });
+    cerrarModal(); invalidarCache(); cargarAsistencia(true);
+    toast(aprobar ? 'Domingo aprobado.' : 'Marcaje rechazado.', 'ok');
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+/** Abre el formulario con soportes para un domingo excepcional. */
+async function formDomingoExcepcional(id) {
+  try { await asegurarCatalogo(); } catch (e) { toast(e.message, 'error'); return; }
+  const a = S.domingosRevision?.get(id), hoy = momentoCaracas().fecha;
+  const domingo = a?.Fecha || sumarDias(hoy, -(diaSemana(hoy) % 7));
+  const personas = S.empleados.slice().sort(ordenarNombre).map(e => ({ v: e.ID, t: nombreCompleto(e) }));
+  abrirModal({
+    titulo: 'Registrar domingo excepcional',
+    cuerpo: `<form id="f-domingo-excepcion" class="space-y-3" onsubmit="return false">
+      <label class="block">Persona <select name="empleadoId" class="campo" required>${opciones(personas, a?.EmpleadoID, 'Selecciona…')}</select></label>
+      <label class="block">Domingo <input name="fecha" type="date" class="campo" max="${esc(hoy)}" value="${esc(domingo)}" required></label>
+      <div class="grid grid-cols-2 gap-2"><label>Entrada <input name="entrada" type="time" class="campo" value="${esc((a?.Entrada || '').slice(0, 5))}" required></label>
+      <label>Salida <input name="salida" type="time" class="campo" value="${esc((a?.Salida || '').slice(0, 5))}" required></label></div>
+      <label class="block">Motivo detallado <textarea name="motivo" class="campo" rows="3" minlength="10" maxlength="500" required></textarea></label>
+      <label class="block">Soportes (hasta 5 fotos o PDF) <input name="archivos" type="file" class="campo" accept="image/jpeg,image/png,application/pdf" multiple required></label>
+    </form>`,
+    pie: '<button data-acc="cancelar-modal" class="btn-sec">Cancelar</button><button data-acc="guardar-domingo-excepcional" class="btn-primario">Registrar y validar</button>'
+  });
+}
+
+/** Envía el intervalo y los soportes del registro excepcional. */
+async function guardarDomingoExcepcional() {
+  const f = $('#f-domingo-excepcion');
+  if (!f.reportValidity()) return;
+  if (diaSemana(f.fecha.value) !== 7) return toast('Selecciona un domingo.', 'aviso');
+  const archivos = Array.from(f.archivos.files);
+  if (archivos.length > 5) return toast('Adjunta hasta cinco soportes.', 'aviso');
+  if (!await confirmar('El registro se guardará como aprobado por RRHH.', { titulo: '¿Registrar el domingo?', boton: 'Registrar', peligro: false })) return;
+  try {
+    const datos = Object.fromEntries(new FormData(f).entries());
+    datos.archivos = await Promise.all(archivos.map(archivoParaEnviar));
+    await api('registrarDomingoExcepcional', datos);
+    cerrarModal(); invalidarCache(); cargarAsistencia(true);
+    toast('Domingo registrado y validado.', 'ok');
+  } catch (e) { toast(e.message, 'error'); }
 }
 
 /* ---------- Bandeja de solicitudes de marcaje (RRHH aprueba) ---------- */
@@ -2395,7 +2632,7 @@ function pintarSolicitudes() {
   const pend = S.solicitudes.filter(x => x.Estado === 'Pendiente').length;
   $('#sol-total').textContent = `${pend} pendiente${pend === 1 ? '' : 's'}`;
   $('#sol-total').className = `insignia ${pend ? 'bg-oro-400 text-navy-950' : 'bg-slate-100 text-slate-500'}`;
-  actualizarInsignia(pend);
+  actualizarInsignia(pend + (S.domingosPendientes?.length || 0));
   const lista = S.solicitudes.filter(x => todas || x.Estado === 'Pendiente')
     .map(x => Object.assign({ _e: empPorId(x.EmpleadoID) || { Nombres: x.Email, Apellidos: '' } }, x))
     .sort((a, b) => (a.Estado === 'Pendiente') !== (b.Estado === 'Pendiente') ? (a.Estado === 'Pendiente' ? -1 : 1) : (a.Creado < b.Creado ? 1 : -1));
@@ -2999,7 +3236,7 @@ function pintarEvaluaciones() {
     { t: 'Promedio', v: v => `<b class="text-base ${colorPuntaje(num(v.Promedio))}">${esc(v.Promedio)}</b>`, s: v => num(v.Promedio), c: v => String(v.Promedio).replace('.', ','), cls: 'text-right' },
     { t: 'Comentarios', v: v => `<span class="text-xs text-slate-500">${esc(v.Comentarios)}</span>`, c: v => v.Comentarios, cls: 'envolver' },
     { t: 'Evaluador', v: v => `<span class="text-xs text-slate-400">${esc(v.Evaluador)}</span>`, c: v => v.Evaluador, cls: 'hidden' },
-    { t: '', v: v => `<button data-acc="borrar-eval" data-id="${esc(v.ID)}" class="btn-fantasma btn-sm text-rose-600 no-print solo-rrhh" title="Eliminar"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`, cls: 'text-right' }
+    { t: '', v: v => v.Cerrada ? '<span class="text-xs text-slate-500">Mes cerrado</span>' : `<button data-acc="borrar-eval" data-id="${esc(v.ID)}" class="btn-fantasma btn-sm text-rose-600 no-print solo-rrhh" title="Eliminar"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`, cls: 'text-right' }
   ], lista, { vacio: 'No hay evaluaciones con estos filtros.' });
 }
 
@@ -3008,13 +3245,14 @@ async function formEvaluacion(emp = null) {
   const activos = S.empleados.filter(e => e.Estado !== 'Inactivo').sort(ordenarNombre);
   const empExp = S.exp?.empleado.ID;
   const mesAnt = rangoPreset('mes_ant')[0].slice(0, 7);
+  const periodo = S.cierresDesempeno?.includes(mesAnt) ? (S.sesion.hoy || hoyStr()).slice(0, 7) : mesAnt;
   abrirModal({
     titulo: 'Nueva evaluación de desempeño',
     volver: empExp ? (() => verExpediente(empExp, 'evaluaciones')) : null,
     cuerpo: `<form id="f-eval" class="space-y-4">
       <div class="grid sm:grid-cols-2 gap-4">
         <div><label class="etiqueta">Empleado *</label><select name="EmpleadoID" class="campo" required>${opciones(activos.map(e => ({ v: e.ID, t: `${nombreCompleto(e)} · ${e.Departamento}` })), emp || '', 'Selecciona…')}</select></div>
-        <div><label class="etiqueta">Período evaluado *</label>${selectorMesHTML('ev-form-periodo', mesAnt, { name: 'Periodo' })}</div>
+        <div><label class="etiqueta">Período evaluado *</label>${selectorMesHTML('ev-form-periodo', periodo, { name: 'Periodo' })}<p id="ev-mes-cerrado" class="hidden text-xs text-amber-700 mt-1">El desempeño de este mes ya está cerrado.</p></div>
       </div>
       <p class="text-xs text-slate-500">Califica cada criterio de 0 a 100. Si alguno no corresponde a su cargo (por ejemplo, atención al cliente), marca <b>No aplica</b> y no contará en el promedio.</p>
       ${GRUPOS_EVAL().map(g => `<div class="tarjeta p-4 space-y-4"><p class="text-xs font-bold uppercase tracking-wide text-marca-700">${g}</p>
@@ -3029,7 +3267,14 @@ async function formEvaluacion(emp = null) {
     </form>`,
     pie: `<button data-acc="cancelar-modal" class="btn-sec">Cancelar</button><button data-acc="guardar-eval" class="btn-primario"><i data-lucide="check" class="w-4 h-4"></i>Guardar evaluación</button>`
   });
-  const form = $('#f-eval');
+  const form = $('#f-eval'), mes = $('#ev-form-periodo');
+  const revisarPeriodo = () => {
+    const cerrado = !!S.cierresDesempeno?.includes(mes.value);
+    $('#ev-mes-cerrado').classList.toggle('hidden', !cerrado);
+    $('[data-acc="guardar-eval"]').disabled = cerrado;
+  };
+  mes.addEventListener('change', revisarPeriodo);
+  revisarPeriodo();
   const promedio = () => {
     const vals = CRITERIOS.filter(c => !form[c.k].disabled).map(c => num(form[c.k].value));
     const p = vals.length ? vals.reduce((s, x) => s + x, 0) / vals.length : 0;
@@ -3099,6 +3344,7 @@ async function guardarEvaluacion() {
   CRITERIOS.forEach(c => { if (form[c.k].disabled) datos[c.k] = ''; });
   if (CRITERIOS.filter(c => datos[c.k] !== '').length < 3) return toast('Califica al menos 3 criterios.', 'aviso');
   if (!datos.Periodo) return toast('Selecciona el período evaluado.', 'aviso');
+  if (S.cierresDesempeno?.includes(datos.Periodo)) return toast('El desempeño de este mes ya está cerrado.', 'aviso');
   try {
     await api('guardarEvaluacion', { evaluacion: datos }, { texto: 'Guardando evaluación…' });
     toast('Evaluación guardada.', 'ok');
@@ -3290,26 +3536,23 @@ function alternarTema(oscuro = !temaOscuro()) {
 }
 
 /* ======================= 17e. EMPLEADO: PERMISOS Y EMPLEADO DEL MES ======================= */
+/** Muestra el podio publicado con los cargos y puntajes del cierre. */
 function pintarEmpleadoMes() {
-  const m = S.sesion?.empleadoDelMes, el = $('#mc-mes');
-  if (!m) { el.className = 'hidden'; el.innerHTML = ''; return; }
-  const yo = m.id === S.sesion.empleadoId;
-  el.className = 'tarjeta p-4 flex items-center gap-4 border-oro-300 bg-gradient-to-br from-oro-50 via-white to-marca-50';
-  el.innerHTML = `<div class="relative shrink-0">${avatarHTML(m.foto, m.nombre, 'h-16 w-16 text-lg ring-4 ring-oro-400')}<span class="absolute -bottom-1 -right-2 text-2xl">🏆</span></div>
-    <div class="min-w-0">
-      <p class="text-[11px] font-bold uppercase tracking-wide text-oro-700">${gen(m.sexo, 'Empleada', 'Empleado')} del mes · ${esc(fmtPeriodo(m.periodo))}</p>
-      <p class="font-extrabold text-navy-900 truncate">${yo ? `¡Eres tú, ${esc(m.nombre.split(' ')[0])}! 🎉` : esc(m.nombre)}</p>
-      <p class="text-xs text-slate-500 truncate">${esc([m.cargo, m.departamento].filter(Boolean).join(' · '))}</p>
-      ${m.motivo ? `<p class="text-xs text-slate-600 mt-1 italic">“${esc(m.motivo)}”</p>` : ''}
-    </div>`;
+  const a = S.sesion?.reconocimientoPublicado, el = $('#mc-mes');
+  if (!a?.podio?.length) { el.className = 'hidden'; el.innerHTML = ''; return; }
+  el.className = 'tarjeta p-4 border-oro-300 bg-gradient-to-br from-oro-50 via-white to-marca-50';
+  el.innerHTML = `<p class="mb-2 text-xs font-bold uppercase tracking-wide text-oro-700">🏆 ${a.podio.length === 1 ? 'Reconocimiento del mes' : 'Top 3 del mes'} · ${esc(fmtPeriodo(a.periodo))}</p>
+    <ol class="grid gap-2 sm:grid-cols-3">${a.podio.map((m, i) => `<li class="min-w-0">
+      <p class="break-words font-extrabold text-navy-900">${['🥇', '🥈', '🥉'][i]} ${esc(m.nombre)}${puntajeReconocimiento(m.puntaje)}</p>
+      ${m.cargo ? `<p class="break-words text-xs text-slate-500">${esc(m.cargo)}</p>` : ''}</li>`).join('')}</ol>`;
 }
 
 async function cargarMisPermisos() {
-  const card = $('#mc-permisos');
-  if (!S.sesion?.empleadoId) { card.classList.add('hidden'); return; }
-  card.classList.remove('hidden');
+  if (!S.sesion?.empleadoId) return;
+  const vigente = iniciarCargaEmp('misPermisos');
   try {
     const d = await api('misPermisos', {}, { silencioso: true });
+    if (!vigente()) return;
     S.misPermisos = d;
     const v = d.saldo;
     $('#mc-saldo').innerHTML = v ? `Vacaciones disponibles: <b class="text-marca-700">${v.pendientes} día${v.pendientes === 1 ? '' : 's'}</b>${v.enSolicitud ? ` · ${v.enSolicitud} en solicitud` : ''}` : 'Vacaciones, reposos y permisos';
@@ -3325,8 +3568,9 @@ async function cargarMisPermisos() {
         </div>
         ${x.ComentarioRevision ? `<p class="text-xs mt-1.5 rounded-lg px-2.5 py-1.5 ${x.Estado === 'Rechazado' ? 'bg-rose-50 text-rose-700' : 'bg-slate-50 text-slate-600'}">RRHH: ${esc(x.ComentarioRevision)}</p>` : ''}
       </div>`).join('') : '<p class="px-5 py-4 text-xs text-slate-400 text-center">Aún no tienes solicitudes. Toca <b>Solicitar</b> para pedir vacaciones o un permiso.</p>';
+    finalizarCargaEmp('misPermisos');
     iconos();
-  } catch (e) { $('#mc-saldo').textContent = 'No se pudo cargar. Desliza para actualizar.'; }
+  } catch (e) { if (vigente()) finalizarCargaEmp('misPermisos', e); }
 }
 
 function formSolicitarPermiso() {
@@ -3354,7 +3598,7 @@ function formSolicitarPermiso() {
         <p class="text-xs text-slate-400 mt-1">Para un reposo, toma una foto del certificado médico.</p></div>
       <p class="text-xs text-slate-500 bg-slate-50 rounded-xl p-3">Tu solicitud quedará <b>pendiente</b> hasta que Recursos Humanos la apruebe. Verás la respuesta aquí y también te llegará por correo.</p>
     </form>`,
-    pie: `<button data-acc="cancelar-modal" class="btn-sec">Cancelar</button><button data-acc="enviar-permiso" class="btn-primario"><i data-lucide="send" class="w-4 h-4"></i>Enviar solicitud</button>`
+    pie: `<button data-acc="cancelar-modal" class="btn-sec">Cancelar</button><button data-acc="enviar-permiso" class="btn-primario min-h-[44px]"><i data-lucide="send" class="w-4 h-4"></i>Enviar solicitud</button>`
   });
   const f = $('#f-mi-permiso');
   const resumen = () => {
@@ -3427,91 +3671,169 @@ async function anularMiPermiso(id) {
 }
 
 /* ======================= 17f. EMPLEADO DEL MES (DASHBOARD) ======================= */
+/** Carga el mes desde el servidor y conserva la vista elegida al actualizarlo. */
 async function pintarEmpleadoMesDash() {
-  const cont = $('#dash-mes-cuerpo'), per = $('#dash-mes-periodo')?.value;
-  if (!cont || !per) return;
-  // v4.2: si el mes anterior es previo a la fecha de inicio del sistema, se muestra el mes actual
-  const sel = $('#dash-mes-periodo'), actual = hoyStr().slice(0, 7);
-  if (!S.mesAjustado && S.sesion.inicioSistema && `${per}-31` < S.sesion.inicioSistema) {
-    S.mesAjustado = true; sel.value = actual;
-    const etq = sel.closest('.selector-mes')?.querySelector('[data-etq]'); if (etq) etq.textContent = fmtPeriodo(actual);
-    return pintarEmpleadoMesDash();
+  const sel = $('#dash-mes-periodo'), cont = $('#dash-mes-cuerpo');
+  if (!sel?.value || !cont) return;
+  const periodo = sel.value;
+  if (!S.mesAjustado && S.sesion.inicioSistema && `${periodo}-31` < S.sesion.inicioSistema) {
+    S.mesAjustado = true;
+    elegirMes('dash-mes-periodo', (S.sesion.hoy || hoyStr()).slice(0, 7));
+    return;
   }
-  const [y, m] = per.split('-').map(Number);
-  const hoy = hoyStr(), desde = `${per}-01`, fin = fechaStr(new Date(y, m, 0)), hasta = fin > hoy ? hoy : fin;
-  if (desde > hoy) { cont.innerHTML = '<p class="lg:col-span-5 text-sm text-slate-400 text-center py-6">Elige un mes que ya haya comenzado.</p>'; return; }
-  try { await asegurarStore(desde, hasta); } catch (e) { cont.innerHTML = `<p class="lg:col-span-5 text-sm text-rose-600">${esc(e.message)}</p>`; return; }
-  const asis = S.store.asistencia.filter(a => a.Fecha >= desde && a.Fecha <= hasta);
-  const emps = empleadosDelPeriodo(desde, hasta, '', '').filter(e => e.Estado !== 'Inactivo');
-  const k = calcularKPIs(emps, asis, S.permisos, S.evaluaciones, desde, hasta);
-  if (!S.ped) await cargarPedidos();
-  const prodServidor = await produccionDelMes(desde, hasta);   // v4.3: con encuestas de clientes (null si el servidor es viejo)
-  const fmla = $('#dash-mes-formula'); if (fmla) fmla.textContent = textoFormulaMes();
-  const prodDep = {};
-  const conMarcajes = k.filas.filter(r => r.asistidos > 0 && r.esperados > 0).map(r => {
-    const dep = r.e.Departamento || '';
-    if (!(dep in prodDep)) prodDep[dep] = prodServidor ? (prodServidor[normalizar(dep)] || { aprobadas: 0, rechazos: 0, perdidas: 0, buenas: 0, malas: 0, puntaje: null })
-      : produccionDe({ dep }, desde, hasta);
-    const prod = prodDep[dep];
-    return Object.assign({ puntaje: puntajeMes(r, prod.puntaje), prod }, r);
-  });
-  const sinEval = conMarcajes.filter(r => r.puntaje === null).map(r => nombreCompleto(r.e)).sort();
-  const rank = conMarcajes.filter(r => r.puntaje !== null)
-    .sort((a, b) => b.puntaje - a.puntaje || a.minRetraso - b.minRetraso || b.minTrabajados - a.minTrabajados).slice(0, 5);
-  const rec = (S.reconocimientos || []).find(x => x.Periodo === per && x.Tipo !== 'DEPARTAMENTO');
-  const g = rec ? empPorId(rec.EmpleadoID) : null;
-  const izq = g ? `<div class="h-full rounded-2xl p-5 text-center bg-gradient-to-br from-oro-50 via-white to-marca-50 border border-oro-300">
-      <div class="relative inline-block">${avatarHTML(g.FotoMini, nombreCompleto(g), 'h-24 w-24 text-2xl ring-4 ring-oro-400 mx-auto')}<span class="absolute -bottom-1 -right-2 text-3xl">🏆</span></div>
-      <p class="mt-3 text-lg font-extrabold text-navy-900">${esc(nombreCompleto(g))}</p>
-      <p class="text-xs text-slate-500">${esc([g.Cargo, g.Departamento].filter(Boolean).join(' · '))}</p>
-      <p class="mt-1 text-xs font-bold uppercase tracking-wide text-oro-700">${gen(sexoDe(g), 'Empleada', 'Empleado')} del mes · ${esc(fmtPeriodo(per))}</p>
-      ${rec.Motivo ? `<p class="mt-2 text-sm italic text-slate-600">“${esc(rec.Motivo)}”</p>` : ''}
-      ${rec.Puntaje ? `<p class="mt-1 text-xs text-slate-400">Puntaje: ${esc(rec.Puntaje)}</p>` : ''}
-      <button data-acc="quitar-reconocimiento" data-id="${esc(rec.ID)}" class="btn-fantasma btn-sm mt-3 solo-rrhh no-print"><i data-lucide="x" class="w-4 h-4"></i>Quitar</button>
-    </div>`
-    : `<div class="h-full rounded-2xl border-2 border-dashed border-slate-200 p-6 flex flex-col items-center justify-center text-center">
-      <span class="text-4xl">🏆</span>
-      <p class="mt-2 font-semibold text-slate-700">Sin empleado del mes para ${esc(fmtPeriodo(per))}</p>
-      <p class="text-xs text-slate-500 mt-1">${esRRHH() ? 'Elige del ranking y pulsa <b>Reconocer</b>. Aparecerá en la app de todo el personal y le llegará un correo de felicitación.' : 'Recursos Humanos aún no lo ha elegido.'}</p></div>`;
-  const der = rank.length ? `<div class="space-y-2">${rank.map((r, i) => `
-      <div class="flex items-center gap-3 rounded-xl p-2.5 ${rec && rec.EmpleadoID === r.e.ID ? 'bg-oro-50' : 'hover:bg-slate-50'}">
-        <span class="w-6 text-center font-extrabold ${i === 0 ? 'text-oro-600' : 'text-slate-400'}">${['🥇', '🥈', '🥉'][i] || i + 1}</span>
-        ${avatarHTML(r.e.FotoMini, nombreCompleto(r.e))}
-        <div class="flex-1 min-w-0">
-          <button data-acc="ver-expediente" data-id="${esc(r.e.ID)}" class="block font-semibold text-slate-800 hover:text-marca-700 truncate text-left">${esc(nombreCompleto(r.e))}</button>
-          <p class="text-xs text-slate-500 truncate">${esc(r.e.Departamento)} · puntualidad ${fmtPct(r.pctPuntualidad)} · asistencia ${fmtPct(r.pctAsistencia)}${r.evalProm !== null ? ` · desempeño ${fmtNum(r.evalProm)}` : ''}${r.prod && r.prod.puntaje !== null ? ` · producción del dpto. ${fmtNum(r.prod.puntaje)}${textoClientes(r.prod)}` : ''}</p>
-        </div>
-        <span class="text-lg font-extrabold tabular-nums ${colorPuntaje(r.puntaje)}">${fmtNum(r.puntaje)}</span>
-        <button data-acc="reconocer" data-id="${esc(r.e.ID)}" data-puntaje="${r.puntaje.toFixed(1)}" class="btn btn-sm bg-oro-400 text-navy-950 hover:bg-oro-300 solo-rrhh no-print">Reconocer</button>
-      </div>`).join('')}</div>`
-    : `<p class="text-sm text-slate-400 text-center py-8">${conMarcajes.length ? 'Todavía nadie tiene su evaluación de desempeño de este mes.' : 'No hay marcajes en ese mes para calcular el ranking.'}</p>`;
-  cont.innerHTML = `<div class="lg:col-span-2">${izq}</div><div class="lg:col-span-3">${der}${faltaEvaluarHTML(sinEval)}</div>`;
-  pintarDeptoMesDash(per, conMarcajes, desde, hasta);
+  if (S.desempenoMes?.periodo !== periodo) {
+    S.desempenoMes = null;
+    $('#dash-mes-formula').textContent = '';
+    $('#dash-dmes-cuerpo').innerHTML = '';
+    $('#dash-mes-cierre').innerHTML = '';
+    cont.innerHTML = '<p class="col-span-full text-sm text-slate-500 pulso">Cargando desempeño del mes…</p>';
+  }
+  const consulta = {};
+  S.consultaDesempeno = consulta;
+  try {
+    const d = await api('desempenoMes', { periodo }, { silencioso: true });
+    if (S.consultaDesempeno !== consulta || sel.value !== periodo) return;
+    S.desempenoMes = d;
+    pintarDesempenoMes(d);
+  } catch (e) {
+    if (S.consultaDesempeno !== consulta || sel.value !== periodo) return;
+    S.desempenoMes = null;
+    $('#dash-dmes-cuerpo').innerHTML = '';
+    $('#dash-mes-cierre').innerHTML = '';
+    cont.innerHTML = `<p class="col-span-full text-sm text-rose-600">${esc(e.message)}</p>`;
+  }
+}
+
+const NOMBRES_PODIO = ['Primer lugar', 'Segundo lugar', 'Tercer lugar'];
+
+/** Muestra un puntaje guardado, incluso cuando es cero. */
+function puntajeReconocimiento(puntaje) {
+  return puntaje == null ? '' : ` · ${fmtNum(puntaje)} pts`;
+}
+
+/** Resume los puestos elegidos, con opción de liberar los que siguen en borrador. */
+function puestosDesempenoHTML(d) {
+  const puestos = d.legado ? NOMBRES_PODIO.slice(0, d.publicacion.podio.length) : NOMBRES_PODIO;
+  return puestos.map((nombre, i) => {
+    const persona = d.publicacion.podio[i], puesto = String(i + 1);
+    return `<div class="flex items-center justify-between gap-2 rounded-xl bg-oro-50 p-3">
+      <div class="min-w-0"><p class="text-xs font-bold text-oro-700">${nombre}</p>
+        <p class="break-words text-sm font-semibold text-slate-800">${persona ? esc(persona.nombre) + puntajeReconocimiento(persona.puntaje) : d.seleccion[puesto] ? 'Selección por revisar' : 'Por elegir'}</p>
+      </div>${quitarPuestoHTML(d, puesto)}</div>`;
+  }).join('');
+}
+
+/** Permite quitar un borrador incluso si dejó de ser elegible. */
+function quitarPuestoHTML(d, puesto) {
+  if (d.legado || d.cerrado || !esRRHH() || !d.seleccion[puesto]) return '';
+  return `<button type="button" data-acc="quitar-reconocimiento" data-puesto="${puesto}" class="btn-fantasma btn-sm no-print">Quitar</button>`;
+}
+
+/** Separa el podio vigente de la lista de candidatos que RRHH puede elegir. */
+function pintarDesempenoMes(d) {
+  const editable = esRRHH() && !d.cerrado && !d.legado && !d.faltan.length;
+  const verMas = S.desempenoAmpliado === d.periodo;
+  const candidatos = d.candidatos || [];
+  const lista = (verMas ? candidatos : candidatos.slice(0, 5)).map(r => `
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl p-2.5 hover:bg-slate-50">
+      <div class="flex-1 basis-32 min-w-0">
+        <button data-acc="ver-expediente" data-id="${esc(r.id)}" class="block font-semibold text-slate-800 text-left break-words">${esc(r.nombre)}</button>
+        <p class="text-xs text-slate-500">${esc(r.departamento)} · ${r.dias} días · puntualidad ${fmtPct(r.puntualidad)} · asistencia ${fmtPct(r.asistencia)} · desempeño ${fmtNum(r.evaluacion)}
+          ${r.produccion == null ? '' : ` · producción ${fmtNum(r.produccion)}${textoClientes(r)}`}</p>
+      </div>
+      <span class="font-bold tabular-nums ${colorPuntaje(r.puntaje)}">${fmtNum(r.puntaje)}</span>
+      ${editable ? `<button data-acc="reconocer" data-id="${esc(r.id)}" class="btn-sec btn-sm no-print">Reconocer</button>` : ''}
+    </div>`).join('');
+  $('#dash-mes-formula').textContent = d.legado ? 'Reconocimiento histórico' : textoFormulaMes(d.pesos);
+  $('#dash-mes-cuerpo').innerHTML = `<div class="lg:col-span-2 space-y-2">${puestosDesempenoHTML(d)}</div>
+    <div class="lg:col-span-3">${d.legado ? '' : lista || '<p class="text-sm text-slate-500">Aún no hay candidatos con 12 días de asistencia y evaluación.</p>'}
+      ${candidatos.length > 5 ? `<button data-acc="ver-mas-desempeno" class="btn-sec btn-sm mt-2 no-print" aria-expanded="${verMas}">${verMas ? 'Ver menos' : 'Ver más'}</button>` : ''}
+      ${faltaEvaluarHTML(d.faltan || [])}</div>`;
+  pintarDeptoMesDash(d, editable);
+  pintarCierreDesempeno(d);
   iconos();
 }
 
-async function reconocerEmpleado(id, puntaje) {
-  const per = $('#dash-mes-periodo').value, e = empPorId(id);
-  const motivo = await dialogo({ titulo: `Empleado del mes · ${fmtPeriodo(per)}`,
-    mensaje: `${nombreCompleto(e)} aparecerá en la app de todo el personal y recibirá un correo de felicitación. Escribe el motivo (lo verán todos):`,
-    boton: 'Reconocer 🏆', conTexto: true, valor: 'Por su puntualidad, su compromiso y su excelente desempeño.' });
-  if (!motivo) return;
-  try {
-    const r = await api('reconocer', { periodo: per, empleadoId: id, motivo, puntaje }, { texto: 'Guardando…' });
-    S.reconocimientos = (S.reconocimientos || []).filter(x => !(x.Periodo === per && x.Tipo !== 'DEPARTAMENTO')).concat([r]);
-    toast(`¡${nombreCompleto(e)} es ${gen(sexoDe(e), 'la empleada', 'el empleado')} del mes!`, 'ok', 6000);
-    lanzarConfeti(2500);
-    pintarEmpleadoMesDash();
-  } catch (err) { toast(err.message, 'error'); }
+/** Indica el estado del cierre y habilita el anuncio cuando esté completo. */
+function pintarCierreDesempeno(d) {
+  const cont = $('#dash-mes-cierre');
+  if (d.cerrado) { cont.textContent = `Mes cerrado · ${fmtFecha(d.cerrado.slice(0, 10))}`; return; }
+  if (!esRRHH()) { cont.textContent = 'Mes abierto'; return; }
+  const completo = d.legado || (!d.faltan.length && d.publicacion.podio.every(Boolean) && !!d.publicacion.departamento);
+  const ayuda = completo ? '' : (d.faltan.length ? 'Completa las evaluaciones pendientes para reconocer y cerrar el mes.' :
+    'Selecciona el primer, segundo y tercer lugar, y el departamento, para cerrar el mes.');
+  cont.innerHTML = `<div class="flex flex-wrap items-center gap-3">${ayuda ? `<p class="text-sm text-slate-500">${ayuda}</p>` : ''}
+    <button type="button" data-acc="cerrar-desempeno" class="btn-primario no-print disabled:opacity-50" ${completo ? '' : 'disabled'}>${d.legado ? 'Cerrar mes' : 'Cerrar mes y anunciar'}</button></div>`;
 }
 
-async function quitarReconocimiento(id) {
-  if (!await confirmar('Se quitará el reconocimiento de ese mes.', { titulo: '¿Quitar empleado del mes?', boton: 'Quitar' })) return;
+/** Alterna entre los primeros cinco candidatos y la clasificación completa. */
+function alternarCandidatosDesempeno() {
+  const d = S.desempenoMes;
+  if (!d) return;
+  S.desempenoAmpliado = S.desempenoAmpliado === d.periodo ? null : d.periodo;
+  pintarDesempenoMes(d);
+  $('[data-acc="ver-mas-desempeno"]', $('#dash-mes-cuerpo'))?.focus();
+}
+
+/** Pide a RRHH que elija un lugar específico para la persona. */
+function reconocerEmpleado(id) {
+  const d = S.desempenoMes, persona = d?.candidatos?.find(x => x.id === id);
+  if (!persona) return;
+  const opcionesPuesto = NOMBRES_PODIO.map((nombre, i) => {
+    const puesto = String(i + 1), actual = d.publicacion.podio[i];
+    return { v: puesto, t: actual && d.seleccion[puesto] !== id ? `${nombre} · reemplazar a ${actual.nombre}` : nombre };
+  });
+  const actual = Object.keys(d.seleccion).find(puesto => d.seleccion[puesto] === id);
+  abrirModal({
+    titulo: `Reconocer a ${persona.nombre}`,
+    ancho: 'sm:max-w-md',
+    cuerpo: `<label for="puesto-desempeno" class="etiqueta">Lugar en el podio</label>
+      <select id="puesto-desempeno" class="campo">${opciones(opcionesPuesto, actual, 'Selecciona…')}</select>`,
+    pie: `<button data-acc="cancelar-modal" class="btn-sec">Cancelar</button>
+      <button data-acc="guardar-reconocimiento" data-id="${esc(id)}" data-periodo="${esc(d.periodo)}" class="btn-primario">Guardar selección</button>`
+  });
+}
+
+/** Guarda el puesto indicado y vuelve a leer el resultado canónico. */
+async function guardarReconocimiento(id, periodo) {
+  const puesto = $('#puesto-desempeno').value;
+  if (!puesto) return toast('Selecciona un lugar en el podio.', 'error');
   try {
-    await api('quitarReconocimiento', { id }, { texto: 'Quitando…' });
-    S.reconocimientos = (S.reconocimientos || []).filter(x => x.ID !== id);
+    await api('reconocer', { periodo, empleadoId: id, puesto }, { texto: 'Guardando…' });
+    cerrarModal();
+    toast('Selección guardada.', 'ok');
     pintarEmpleadoMesDash();
   } catch (e) { toast(e.message, 'error'); }
+}
+
+/** Libera un puesto o el departamento mientras el mes siga abierto. */
+async function quitarReconocimiento(puesto) {
+  const periodo = S.desempenoMes?.periodo;
+  if (!periodo || !await confirmar('Se quitará esta selección del mes.', { titulo: '¿Quitar la selección?', boton: 'Quitar' })) return;
+  try {
+    await api('quitarReconocimiento', { periodo, puesto }, { texto: 'Quitando…' });
+    pintarEmpleadoMesDash();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+/** Confirma los nombres y puntajes exactos que se publicarán. */
+async function cerrarDesempeno() {
+  const d = S.desempenoMes;
+  if (!d || d.cerrado) return;
+  const a = d.publicacion;
+  const resultado = a.podio.map((p, i) => `${NOMBRES_PODIO[i]}. ${p.nombre}${p.cargo ? ' · ' + p.cargo : ''}${puntajeReconocimiento(p.puntaje)}`);
+  if (a.departamento) resultado.push(`Departamento. ${a.departamento.nombre}${puntajeReconocimiento(a.departamento.puntaje)}`);
+  const mensaje = d.legado ? 'Se conservará el reconocimiento ya publicado. ' : 'Se publicarán estos resultados para todo el personal. ';
+  if (!await dialogo({ titulo: `¿Cerrar ${fmtPeriodo(d.periodo)}?`, boton: d.legado ? 'Cerrar mes' : 'Cerrar y anunciar', peligro: true,
+    mensaje: `${mensaje}${resultado.join(' • ')}. El cierre es definitivo y bloquea los cambios en evaluaciones y reconocimientos de este mes.` })) return;
+  try {
+    await api('cerrarDesempeno', { periodo: d.periodo, publicacion: a }, { texto: 'Cerrando mes…' });
+    toast(d.legado ? 'Mes cerrado.' : 'Mes cerrado y resultados publicados.', 'ok');
+    S.cierresDesempeno = [...new Set([...(S.cierresDesempeno || []), d.periodo])];
+    S.evaluaciones.forEach(v => { if (v.Periodo === d.periodo) v.Cerrada = true; });
+    invalidarCache();
+  } catch (e) { toast(e.message, 'error'); }
+  pintarEmpleadoMesDash();
 }
 
 /* ======================= 17g. REPORTE MENSUAL (IMPRIMIR / PDF) ======================= */
@@ -3887,7 +4209,7 @@ function pintarAjustes() {
         </div>
         <p class="text-xs text-slate-400 mt-2">Cada persona elige el suyo desde el botón 🌙 de la barra superior. El modo claro es el predeterminado.</p>
       </div>
-      <div class="solo-rrhh sticky bottom-4 z-10 flex justify-end"><button type="button" data-acc="aj-guardar" class="btn-primario shadow-lg"><i data-lucide="save" class="w-4 h-4"></i>Guardar ajustes</button></div>
+      <div class="solo-rrhh sticky bottom-4 z-10 flex justify-end"><button type="button" data-acc="aj-guardar" class="btn-primario min-h-[44px] shadow-lg"><i data-lucide="save" class="w-4 h-4"></i>Guardar ajustes</button></div>
     </form>
   </div>`;
   iconos();
@@ -3904,6 +4226,7 @@ async function guardarAjustesForm() {
   cfg.DIAS_LABORABLES = $$('[name=dia]:checked', f).map(i => i.value).join(',');
   if ($('[name=pedDep]', f)) cfg.PEDIDOS_DEPARTAMENTOS = $$('[name=pedDep]:checked', f).map(i => i.value).join(', ');
   if ($('[name=matDep]', f)) cfg.MATERIAL_DEPARTAMENTOS = $$('[name=matDep]:checked', f).map(i => i.value).join(', ');
+  if ($('#aj-vacantes', f)) cfg.PORTAL_DEPARTAMENTOS = JSON.stringify($$('[name=vacanteDep]:checked', f).map(i => i.value));
   const pesos = ['PESO_PUNTUALIDAD', 'PESO_ASISTENCIA', 'PESO_EVALUACION', 'PESO_PRODUCCION'].map(k => num(cfg[k]));
   if (['PESO_PUNTUALIDAD', 'PESO_ASISTENCIA', 'PESO_EVALUACION', 'PESO_PRODUCCION'].every(k => cfg[k] !== undefined) && pesos.reduce((a, b) => a + b, 0) !== 100) return toast(`Los pesos del empleado del mes deben sumar 100% (ahora suman ${pesos.reduce((a, b) => a + b, 0)}%).`, 'aviso');
   if (!cfg.DIAS_LABORABLES) return toast('Elige al menos un día laborable.', 'aviso');
@@ -4058,73 +4381,45 @@ function sexoDe(e) {
   return /a$/.test(n) ? 'F' : 'M';
 }
 
+/** Muestra el departamento del último resultado publicado en la vista del personal. */
 function pintarDeptoMes() {
-  const d = S.sesion?.departamentoDelMes, el = $('#mc-dmes');
+  const a = S.sesion?.reconocimientoPublicado, el = $('#mc-dmes');
+  const d = a?.departamento;
   if (!d) { el.className = 'hidden'; el.innerHTML = ''; return; }
-  const mio = d.departamento === S.sesion.departamento;
-  el.className = 'tarjeta p-4 flex items-center gap-4 border-navy-200 bg-gradient-to-br from-navy-50 via-white to-oro-50';
-  el.innerHTML = `<span class="h-14 w-14 shrink-0 rounded-2xl bg-navy-900 text-3xl flex items-center justify-center">🏅</span>
-    <div class="min-w-0">
-      <p class="text-[11px] font-bold uppercase tracking-wide text-navy-700">Departamento del mes · ${esc(fmtPeriodo(d.periodo))}</p>
-      <p class="font-extrabold text-navy-900 truncate">${mio ? `¡Tu equipo: ${esc(d.departamento)}! 🎉` : esc(d.departamento)}</p>
-      ${d.motivo ? `<p class="text-xs text-slate-600 mt-1 italic">“${esc(d.motivo)}”</p>` : ''}
-    </div>`;
+  el.className = 'tarjeta p-4 border-navy-200 bg-gradient-to-br from-navy-50 via-white to-oro-50';
+  el.innerHTML = `<p class="text-xs font-bold uppercase tracking-wide text-navy-700">🏅 Departamento del mes · ${esc(fmtPeriodo(a.periodo))}</p>
+    <p class="break-words font-extrabold text-navy-900">${esc(d.nombre)}${puntajeReconocimiento(d.puntaje)}</p>`;
 }
 
-/**
- * Ranking de departamentos (v4.2.1): promedio del puntaje de las personas del equipo que ya tienen
- * evaluación del mes (mismos pesos, con la producción del departamento). Sin nadie evaluado, no entra.
- */
-function pintarDeptoMesDash(per, filas, desde, hasta) {
-  const cont = $('#dash-dmes-cuerpo');
-  if (!cont) return;
-  const g = {};
-  const prom = xs => xs.reduce((s, x) => s + x, 0) / xs.length;
-  filas.forEach(r => {
-    const d = r.e.Departamento || 'Sin departamento';
-    (g[d] = g[d] || { d, pts: [], punt: [], asis: [], ev: [], prod: r.prod });
-    if (r.puntaje === null) return;
-    g[d].pts.push(r.puntaje);
-    g[d].punt.push(r.pctPuntualidad ?? 0); g[d].asis.push(r.pctAsistencia ?? 100); g[d].ev.push(r.evalProm);
-  });
-  const grupos = Object.values(g);
-  const sinEval = grupos.filter(x => !x.pts.length).map(x => x.d).sort();
-  const rank = grupos.filter(x => x.pts.length)
-    .map(x => ({ d: x.d, n: x.pts.length, puntaje: prom(x.pts), punt: prom(x.punt), asis: prom(x.asis), ev: prom(x.ev), prod: x.prod }))
-    .sort((a, b) => b.puntaje - a.puntaje || b.n - a.n);
-  const rec = (S.reconocimientos || []).find(x => x.Periodo === per && x.Tipo === 'DEPARTAMENTO');
-  const izq = rec ? `<div class="h-full rounded-2xl p-5 text-center bg-gradient-to-br from-navy-50 via-white to-oro-50 border border-navy-200">
-      <span class="mx-auto h-20 w-20 rounded-3xl bg-navy-900 text-5xl flex items-center justify-center">🏅</span>
-      <p class="mt-3 text-lg font-extrabold text-navy-900">${esc(rec.Departamento)}</p>
-      <p class="mt-1 text-xs font-bold uppercase tracking-wide text-navy-700">Departamento del mes · ${esc(fmtPeriodo(per))}</p>
-      ${rec.Motivo ? `<p class="mt-2 text-sm italic text-slate-600">“${esc(rec.Motivo)}”</p>` : ''}
-      ${rec.Puntaje ? `<p class="mt-1 text-xs text-slate-400">Puntaje: ${esc(rec.Puntaje)}</p>` : ''}
-      <button data-acc="quitar-reconocimiento" data-id="${esc(rec.ID)}" class="btn-fantasma btn-sm mt-3 solo-rrhh no-print"><i data-lucide="x" class="w-4 h-4"></i>Quitar</button></div>`
-    : `<div class="h-full rounded-2xl border-2 border-dashed border-slate-200 p-6 flex flex-col items-center justify-center text-center">
-      <span class="text-4xl">🏅</span><p class="mt-2 font-semibold text-slate-700">Sin departamento del mes para ${esc(fmtPeriodo(per))}</p>
-      <p class="text-xs text-slate-500 mt-1">${esRRHH() ? 'Elige del ranking y pulsa <b>Reconocer</b>. Todo su equipo recibirá un correo de felicitación.' : 'Recursos Humanos aún no lo ha elegido.'}</p></div>`;
-  const der = rank.length ? `<div class="space-y-2">${rank.slice(0, 6).map((r, i) => `
-      <div class="flex items-center gap-3 rounded-xl p-2.5 ${rec && rec.Departamento === r.d ? 'bg-navy-50' : 'hover:bg-slate-50'}">
-        <span class="w-6 text-center font-extrabold ${i === 0 ? 'text-oro-600' : 'text-slate-400'}">${['🥇', '🥈', '🥉'][i] || i + 1}</span>
-        <div class="flex-1 min-w-0"><p class="font-semibold text-slate-800 truncate">${esc(r.d)}</p>
-          <p class="text-xs text-slate-500 truncate">${r.n} persona${r.n === 1 ? '' : 's'} evaluada${r.n === 1 ? '' : 's'} · puntualidad ${fmtPct(r.punt)} · asistencia ${fmtPct(r.asis)} · desempeño ${fmtNum(r.ev)}${r.prod && r.prod.puntaje !== null ? ` · producción ${fmtNum(r.prod.puntaje)}${r.prod.rechazos ? ` (${r.prod.rechazos} rechazo${r.prod.rechazos === 1 ? '' : 's'})` : ''}${textoClientes(r.prod)}` : ''}</p></div>
-        <span class="text-lg font-extrabold tabular-nums ${colorPuntaje(r.puntaje)}">${fmtNum(r.puntaje)}</span>
-        <button data-acc="reconocer-depto" data-depto="${esc(r.d)}" data-puntaje="${r.puntaje.toFixed(1)}" class="btn btn-sm bg-navy-900 text-white hover:bg-navy-950 solo-rrhh no-print">Reconocer</button>
-      </div>`).join('')}</div>` : `<p class="text-sm text-slate-400 text-center py-8">${grupos.length ? 'Ningún departamento tiene todavía personas evaluadas este mes.' : 'No hay marcajes en ese mes para calcular el ranking.'}</p>`;
-  cont.innerHTML = `<div class="lg:col-span-2">${izq}</div><div class="lg:col-span-3">${der}${faltaEvaluarHTML(sinEval, sinEval.length === 1 ? 'departamento' : 'departamentos')}</div>`;
+/** Muestra el promedio elegible de cada equipo y la selección del mes. */
+function pintarDeptoMesDash(d, editable) {
+  const equipo = d.publicacion.departamento;
+  const lista = (d.departamentos || []).map(r => `
+    <div class="flex flex-wrap items-center gap-2 rounded-xl p-2.5 hover:bg-slate-50">
+      <div class="flex-1 basis-32 min-w-0">
+        <p class="break-words font-semibold text-slate-800">${esc(r.departamento)}</p>
+        <p class="text-xs text-slate-500">${r.personas} ${r.personas === 1 ? 'persona elegible' : 'personas elegibles'}
+          ${r.produccion == null ? '' : ` · producción ${fmtNum(r.produccion)}${textoClientes(r)}`}</p>
+      </div>
+      <span class="font-bold tabular-nums ${colorPuntaje(r.puntaje)}">${fmtNum(r.puntaje)}</span>
+      ${editable ? `<button data-acc="reconocer-depto" data-depto="${esc(r.departamento)}" class="btn-sec btn-sm no-print">Reconocer</button>` : ''}
+    </div>`).join('');
+  $('#dash-dmes-cuerpo').innerHTML = `<div class="lg:col-span-2 rounded-xl bg-navy-50 p-3">
+    <div class="flex items-center justify-between gap-2">
+      <p class="min-w-0 break-words font-semibold text-navy-900">${equipo ? esc(equipo.nombre) + puntajeReconocimiento(equipo.puntaje) :
+        d.legado ? 'Sin departamento reconocido' : d.seleccion.departamento ? 'Selección por revisar' : 'Por elegir'}</p>
+      ${quitarPuestoHTML(d, 'departamento')}
+    </div></div><div class="lg:col-span-3">${d.legado ? '' : lista || '<p class="text-sm text-slate-500">Aún no hay departamentos con personas elegibles.</p>'}</div>`;
 }
 
-async function reconocerDepto(depto, puntaje) {
-  const per = $('#dash-mes-periodo').value;
-  const motivo = await dialogo({ titulo: `Departamento del mes · ${fmtPeriodo(per)}`,
-    mensaje: `${depto} aparecerá en la app de todo el personal y cada miembro del equipo recibirá un correo de felicitación. Escribe el motivo:`,
-    boton: 'Reconocer 🏅', conTexto: true, valor: 'Por su trabajo en equipo, su puntualidad y su excelente desempeño.' });
-  if (!motivo) return;
+/** Confirma el departamento seleccionado y guarda su borrador. */
+async function reconocerDepto(depto) {
+  const d = S.desempenoMes;
+  if (!d || !await dialogo({ titulo: 'Departamento del mes', mensaje: `¿Guardar a ${depto} como el departamento elegido para ${fmtPeriodo(d.periodo)}?`,
+    boton: 'Guardar selección' })) return;
   try {
-    const r = await api('reconocer', { tipo: 'DEPARTAMENTO', periodo: per, departamento: depto, motivo, puntaje }, { texto: 'Guardando…' });
-    S.reconocimientos = (S.reconocimientos || []).filter(x => !(x.Periodo === per && x.Tipo === 'DEPARTAMENTO')).concat([r]);
-    toast(`¡${depto} es el departamento del mes!`, 'ok', 6000);
-    lanzarConfeti(2500);
+    await api('reconocer', { tipo: 'DEPARTAMENTO', periodo: d.periodo, departamento: depto }, { texto: 'Guardando…' });
+    toast('Departamento seleccionado.', 'ok');
     pintarEmpleadoMesDash();
   } catch (e) { toast(e.message, 'error'); }
 }
@@ -4743,14 +5038,15 @@ const PASOS_EMPLEADO = [
 ];
 
 async function cargarMiAgenda() {
-  const card = $('#mc-agenda');
-  if (!S.sesion?.empleadoId) { card.classList.add('hidden'); return; }
-  card.classList.remove('hidden');
+  if (!S.sesion?.empleadoId) return;
+  const vigente = iniciarCargaEmp('miAgenda');
   try {
     const d = await api('miAgenda', {}, { silencioso: true });
+    if (!vigente()) return;
     S.miAgenda = d;
     pintarMiAgenda();
-  } catch (e) { $('#mc-agenda-lista').innerHTML = `<p class="px-5 py-4 text-sm text-slate-400">${esc(e.message)}</p>`; }
+    finalizarCargaEmp('miAgenda');
+  } catch (e) { if (vigente()) finalizarCargaEmp('miAgenda', e); }
 }
 
 function pintarMiAgenda() {
@@ -4864,6 +5160,7 @@ async function cargarCurriculums() {
   if (!S.cv) $('#cv-tabla').innerHTML = '<p class="text-center text-sm text-slate-400 py-16 pulso">Cargando currículums…</p>';
   try {
     await asegurarCatalogo();
+    if (!esRRHH()) return;
     const d = await api('curriculums', {}, { silencioso: !!S.cv });
     S.cv = d;
   } catch (e) { return toast(e.message, 'error'); }
@@ -4903,7 +5200,7 @@ function pintarCurriculums() {
     { t: 'Teléfono', v: c => esc(c.Telefono), c: c => c.Telefono, cls: 'hidden' },
     { t: 'Cédula', v: c => esc(c.Cedula), c: c => c.Cedula, cls: 'hidden' },
     { t: 'Recibido', v: c => esc(fmtFecha(c.Recibido)), s: c => c.Recibido, c: c => c.Recibido },
-    { t: 'Departamento', v: c => esc(c.Departamento || '—'), s: c => c.Departamento, c: c => c.Departamento },
+    { t: 'Departamento', v: c => esc(c.Departamento || (c.Fuente === 'Portal web' ? 'Postulación general' : '—')), s: c => c.Departamento, c: c => c.Departamento },
     { t: 'Fuente', v: c => c.Fuente === 'Portal web' ? '<span class="insignia bg-oro-100 text-oro-700">🌐 Portal web</span>' : `<span class="text-xs text-slate-500">${esc(c.Fuente || '—')}</span>`, c: c => c.Fuente },
     { t: 'RIF', v: c => esc(c.RIF), c: c => c.RIF, cls: 'hidden' },
     { t: 'Documentos', v: c => c.Fuente === 'Portal web' ? [fechaConEstado(c.CedulaVencimiento, 'Cédula', true), fechaConEstado(c.RifVencimiento, 'RIF')].join('<br>') : '—', c: c => [c.CedulaVencimiento, c.RifVencimiento].join(' / '), cls: 'hidden' },
@@ -4959,14 +5256,21 @@ function formCurriculum(id = null) {
         <div><label class="etiqueta">Estado</label><select name="Estado" class="campo" ${dis}>${opciones(S.cv.estados, c.Estado)}</select></div>
       </div>
       ${c.Fuente === 'Portal web' ? `<div class="rounded-xl border border-slate-200 p-4 text-sm space-y-1">
-        <p class="font-semibold text-slate-800">Datos leídos de la cédula y el RIF</p>
+        <p class="font-semibold text-slate-800">Datos leídos de la cédula${c.RifFileID ? ' y el RIF' : ''}</p>
+        ${!c.RifFileID ? '<p class="text-xs text-slate-500">RIF sin adjuntar.</p>' : ''}
         ${c.LecturaDocs ? `<p class="text-xs ${/^Datos leídos/.test(c.LecturaDocs) ? 'text-slate-500' : 'text-amber-700'}">${esc(c.LecturaDocs)}</p>` : ''}
         <div class="grid sm:grid-cols-2 gap-x-4 gap-y-1 text-slate-600 mt-2">
           <span>Nacimiento: <b>${c.FechaNacimiento ? esc(fmtFecha(c.FechaNacimiento)) + ' (' + edad(c.FechaNacimiento) + ' años)' : '—'}</b></span><span>RIF: <b>${esc(c.RIF || '—')}</b></span>
           <span>Cédula vence: ${fechaConEstado(c.CedulaVencimiento, '', true)}</span><span>RIF vence: ${fechaConEstado(c.RifVencimiento)}</span>
           <span class="sm:col-span-2">Domicilio fiscal: <b>${esc(c.DomicilioFiscal || '—')}</b></span></div>
         <div class="flex flex-wrap gap-2 pt-2">${c.CedulaFileID ? `<button type="button" data-acc="ver-cedula-cv" data-id="${esc(c.ID)}" class="btn-sec btn-sm"><i data-lucide="id-card" class="w-4 h-4"></i>Ver cédula</button>` : ''}
-          ${c.RifFileID ? `<button type="button" data-acc="ver-rif-cv" data-id="${esc(c.ID)}" class="btn-sec btn-sm"><i data-lucide="receipt-text" class="w-4 h-4"></i>Ver RIF</button>` : ''}</div></div>` : ''}
+          ${c.RifFileID ? `<button type="button" data-acc="ver-rif-cv" data-id="${esc(c.ID)}" class="btn-sec btn-sm"><i data-lucide="receipt-text" class="w-4 h-4"></i>Ver RIF</button>` : ''}</div>
+        ${rr && !c.RifFileID && !c.EmpleadoID && c.Estado !== 'Contratado' ? `<div class="pt-2">
+          <label for="cv-rif" class="etiqueta">RIF en PDF</label>
+          <div class="flex flex-wrap items-center gap-2">
+            <input id="cv-rif" type="file" accept="application/pdf,.pdf" class="campo min-w-0 flex-1">
+            <button type="button" data-acc="adjuntar-rif-cv" data-id="${esc(c.ID)}" class="btn-sec min-h-[44px]">Anexar RIF</button>
+          </div></div>` : ''}</div>` : ''}
       <div><label class="etiqueta">Notas (impresión, entrevista, referencias…)</label><textarea name="Notas" rows="3" maxlength="2000" class="campo" ${dis}>${esc(c.Notas || '')}</textarea></div>
       ${rr ? `<div><label class="etiqueta">Archivo del currículum (PDF, Word o foto)${c.FileNombre ? ` · actual: <b>${esc(c.FileNombre)}</b>` : ''}</label>
         <input name="archivo" type="file" accept=".pdf,.doc,.docx,image/*" class="campo file:mr-3 file:rounded-lg file:border-0 file:bg-marca-50 file:px-3 file:py-1 file:text-marca-700 file:font-semibold">
@@ -4983,6 +5287,22 @@ function estrellaFormulario(n) {
   const nuevo = num(f.Estrellas.value) === Number(n) ? 0 : Number(n);
   f.Estrellas.value = nuevo || '';
   $('#cv-form-estrellas').innerHTML = estrellasHTML('form', nuevo, true);
+}
+
+/** Adjunta el RIF sin guardar ni sustituir los demás datos del formulario. */
+async function adjuntarRifCV(id) {
+  const campo = $('#cv-rif'), archivo = campo?.files[0];
+  if (!archivo) return toast('Selecciona el RIF en PDF.', 'aviso');
+  try {
+    const r = await api('adjuntarRifCurriculum', { id, archivo: await archivoParaEnviar(archivo) }, { texto: 'Anexando RIF…' });
+    const i = S.cv.curriculums.findIndex(c => c.ID === id);
+    if (i >= 0) S.cv.curriculums[i] = r;
+    pintarCurriculums();
+    if ($('#cv-rif') === campo) {
+      campo.closest('div.flex').replaceChildren(Object.assign(document.createElement('span'), { textContent: 'RIF anexado. Ya puedes guardarlo con los datos revisados.' }));
+    }
+    toast('RIF anexado.', 'ok');
+  } catch (e) { toast(e.message, 'error'); }
 }
 
 async function guardarCurriculumForm() {
@@ -5248,11 +5568,12 @@ const CAT_REGISTRO = {
   'Empleados y accesos': ['EMPLEADO_CREADO', 'EMPLEADO_EDITADO', 'EMPLEADOS_IMPORTADOS', 'FOTO_ACTUALIZADA', 'SOLICITUD_ACCESO', 'ACCESO_APROBADO', 'ACCESO_RECHAZADO', 'ACCESO_VINCULADO'],
   'Permisos y vacaciones': ['PERMISO_CREADO', 'PERMISO_EDITADO', 'PERMISO_ELIMINADO', 'PERMISO_SOLICITADO', 'PERMISO_ANULADO', 'PERMISO_APROBADO', 'PERMISO_RECHAZADO', 'PERMISO_RECUPERADO', 'PERMISO_RECUPERADO_DESHECHO'],
   'Documentos y manuales': ['DOCUMENTO_LEIDO', 'DOCUMENTO_SUBIDO', 'DOCUMENTO_ELIMINADO', 'MANUAL_SUBIDO', 'MANUAL_ELIMINADO'],
-  'Desempeño y reconocimientos': ['EVALUACION_CREADA', 'EVALUACION_EDITADA', 'EVALUACION_ELIMINADA', 'EMPLEADO_DEL_MES', 'EMPLEADO_DEL_MES_QUITADO', 'DEPARTAMENTO_DEL_MES'],
+  'Desempeño y reconocimientos': ['EVALUACION_CREADA', 'EVALUACION_EDITADA', 'EVALUACION_ELIMINADA', 'EMPLEADO_DEL_MES', 'EMPLEADO_DEL_MES_QUITADO', 'DEPARTAMENTO_DEL_MES', 'DESEMPENO_CERRADO'],
   'Tareas y agenda': ['TAREA_CREADA', 'TAREA_EDITADA', 'TAREA_MOVIDA', 'TAREA_ELIMINADA', 'TAREA_PROPUESTA', 'TAREA_APROBADA', 'TAREA_RECHAZADA', 'TAREA_RETIRADA',
     'EVENTO_CREADO', 'EVENTO_EDITADO', 'EVENTO_ELIMINADO'],
   'Material': ['MATERIAL_ALERTA', 'MATERIAL_EN_COMPRA', 'MATERIAL_RESUELTO', 'MATERIAL_ANULADA'],
-  'Pedidos': ['PEDIDO_APROBADO_RRHH', 'PEDIDO_RECHAZADO_RRHH', 'PEDIDO_CREADO', 'PEDIDO_EDITADO', 'PEDIDO_AUTORIZADO', 'PEDIDO_NO_AUTORIZADO', 'PEDIDO_TOMAR', 'PEDIDO_LISTO', 'PEDIDO_DEVOLVER', 'PEDIDO_AVISADO', 'PEDIDO_ENTREGADO', 'PEDIDO_CANCELAR'],
+  'Pedidos': ['PEDIDO_APROBADO_RRHH', 'PEDIDO_RECHAZADO_RRHH', 'PEDIDO_CREADO', 'PEDIDO_EDITADO', 'PEDIDO_AUTORIZADO', 'PEDIDO_NO_AUTORIZADO', 'PEDIDO_TOMAR', 'PEDIDO_REASIGNAR', 'PEDIDO_ETIQUETAR', 'PEDIDO_NOTA_CREADA',
+    'PEDIDO_NOTA_COMPLETADA', 'PEDIDO_RECORDATORIO_CREADO', 'PEDIDO_RECORDATORIO_ENVIADO', 'PEDIDO_LISTO', 'PEDIDO_DEVOLVER', 'PEDIDO_AVISADO', 'PEDIDO_ENTREGADO', 'PEDIDO_CANCELAR'],
   'Clima y constancias': ['CONSULTA_EXTRA_PEDIDA', 'CONSULTA_EXTRA_RESPONDIDA', 'CONSULTA_EXTRA_NO_COMPARTIDA', 'VACACIONES_PREVIAS', 'ENCUESTA_CREADA', 'ENCUESTA_EDITADA', 'ENCUESTA_ELIMINADA', 'ENCUESTA_RESPONDIDA', 'CONSTANCIA_SOLICITADA', 'CONSTANCIA_EMITIDA', 'CONSTANCIA_RECHAZADA'],
   'Currículums': ['POSTULACION_PORTAL', 'CURRICULUM_REGISTRADO', 'CURRICULUM_EDITADO', 'CURRICULUM_CALIFICADO', 'CURRICULUM_ELIMINADO'],
   'Ajustes y sistema': ['AJUSTES', 'DEPARTAMENTO_CREADO', 'DEPARTAMENTO_RENOMBRADO', 'DEPARTAMENTO_ACTIVADO', 'DEPARTAMENTO_DESACTIVADO', 'DEPARTAMENTO_ELIMINADO', 'RESPALDO',
@@ -5267,6 +5588,9 @@ const ETIQUETA_ACCION = { ENTRADA: 'Marcó entrada', SALIDA: 'Marcó salida', AJ
   MARCAJE_FALLIDO: 'Marcaje fallido (GPS del teléfono)', SESIONES_CERRADAS: 'Se cerraron todas las sesiones',
   PAUSA_REGISTRADA: 'Registró una pausa', PAUSA_ELIMINADA: 'Quitó una pausa', PEDIDO_CREADO: 'Creó un pedido', PEDIDO_EDITADO: 'Editó un pedido',
   PEDIDO_AUTORIZADO: 'Autorizó un pedido', PEDIDO_NO_AUTORIZADO: 'No autorizó un pedido', PEDIDO_TOMAR: 'Tomó un pedido', PEDIDO_LISTO: 'Terminó una etapa',
+  PEDIDO_REASIGNAR: 'Reasignó un pedido', PEDIDO_ETIQUETAR: 'Cambió la etiqueta de un pedido', PEDIDO_NOTA_CREADA: 'Agregó una nota a un pedido',
+  PEDIDO_NOTA_COMPLETADA: 'Completó una nota de un pedido', PEDIDO_RECORDATORIO_CREADO: 'Programó un recordatorio de pedido',
+  PEDIDO_RECORDATORIO_ENVIADO: 'Se envió un recordatorio de pedido',
   PEDIDO_DEVOLVER: 'Devolvió un pedido', PEDIDO_AVISADO: 'Avisó al cliente', PEDIDO_ENTREGADO: 'Entregó un pedido', PEDIDO_CANCELAR: 'Canceló un pedido',
   PEDIDO_APROBADO_RRHH: 'RRHH aprobó el trabajo de una etapa', PEDIDO_RECHAZADO_RRHH: 'RRHH rechazó el trabajo de una etapa',
   MATERIAL_ALERTA: 'Avisó que falta material', MATERIAL_EN_COMPRA: 'Material en compra', MATERIAL_RESUELTO: 'Material resuelto', MATERIAL_ANULADA: 'Alerta de material anulada',
@@ -5468,6 +5792,12 @@ const ACC = {
   'salir': async () => { await desactivarNotificaciones({ silencioso: true }).catch(() => {}); cerrarSesion(); },
   'ir-panel': () => mostrarAdmin(),
   'marcar': d => marcar(d.tipo),
+  'capturar-domingo': () => capturarDomingo(),
+  'ver-domingo': d => verDomingo(d.id),
+  'prueba-domingo': d => abrirArchivo('descargarPruebaDomingo', d.id, { prueba: d.prueba }),
+  'resolver-domingo': d => resolverDomingo(d.id, d.ok === '1'),
+  'domingo-excepcional': d => formDomingoExcepcional(d.id),
+  'guardar-domingo-excepcional': () => guardarDomingoExcepcional(),
   'verificar-ubicacion': () => verificarUbicacion(false),
   'cerrar-modal': () => cerrarModal(),
   'cancelar-modal': () => cancelarModal(),
@@ -5528,8 +5858,11 @@ const ACC = {
   'solicitar-permiso': () => formSolicitarPermiso(),
   'enviar-permiso': () => enviarSolicitudPermiso(),
   'anular-permiso': d => anularMiPermiso(d.id),
-  'reconocer': d => reconocerEmpleado(d.id, d.puntaje),
-  'quitar-reconocimiento': d => quitarReconocimiento(d.id),
+  'reconocer': d => reconocerEmpleado(d.id),
+  'guardar-reconocimiento': d => guardarReconocimiento(d.id, d.periodo),
+  'ver-mas-desempeno': () => alternarCandidatosDesempeno(),
+  'cerrar-desempeno': () => cerrarDesempeno(),
+  'quitar-reconocimiento': d => quitarReconocimiento(d.puesto),
   'reporte': d => formReporte(d.id || null),
   'importar': () => formImportar(),
   'imp-plantilla': () => descargarPlantilla(),
@@ -5545,7 +5878,7 @@ const ACC = {
   'aj-respaldo': () => ajRespaldo(),
   'aj-recalcular': () => ajRecalcular(),
   // v3.2
-  'reconocer-depto': d => reconocerDepto(d.depto, d.puntaje),
+  'reconocer-depto': d => reconocerDepto(d.depto),
   'ver-eval': d => verEvaluacion(d.id),
   'nueva-tarea': d => formTarea(null, { fecha: d.f || '' }),
   'ver-tarea': d => { if (S.plan) formTarea(d.id, { grupo: !!d.grupo }); },
@@ -5579,6 +5912,7 @@ const ACC = {
   'ag-filtro': d => { S.agFiltros.has(d.k) ? S.agFiltros.delete(d.k) : S.agFiltros.add(d.k); pintarAgenda(); },
   'nuevo-cv': () => formCurriculum(),
   'editar-cv': d => formCurriculum(d.id),
+  'adjuntar-rif-cv': d => adjuntarRifCV(d.id),
   'guardar-cv': () => guardarCurriculumForm(),
   'borrar-cv': d => borrarCurriculum(d.id),
   'ver-cv': d => abrirArchivo('descargarCurriculum', d.id),
@@ -5632,6 +5966,8 @@ function prepararUI() {
   $('#ev-buscar').addEventListener('input', () => { clearTimeout(t3); t3 = setTimeout(pintarEvaluaciones, 200); });
   ['#ev-depto', '#ev-periodo'].forEach(s => $(s).addEventListener('change', pintarEvaluaciones));
   $('#sol-todas').addEventListener('change', pintarSolicitudes);
+  $('#hx-semana').addEventListener('change', ev => { if (ev.target.value) cargarPeriodoExtra(ev.target.value); });
+  window.addEventListener('pagehide', () => terminarCamaraDomingo());
   let t4, t5;
   $('#ta-buscar').addEventListener('input', () => { clearTimeout(t4); t4 = setTimeout(pintarTareas, 200); });
   ['#ta-resp', '#ta-prio', '#ta-vencidas', '#ta-depto', '#ta-origen', '#ta-agrupar'].forEach(x => $(x).addEventListener('change', pintarTareas));
@@ -5697,7 +6033,7 @@ document.addEventListener('DOMContentLoaded', () => {
  *  Encuestas de clima · Constancias · Indicadores históricos · Portal de empleo
  * ========================================================================= */
 const TABS_EMP = ['asistencia', 'trabajo', 'tramites'];
-const CON_INSIGNIA = ['asistencia', 'empleados', 'permisos', 'tareas', 'pedidos', 'constancias', 'curriculums', 'materiales'];
+const CON_INSIGNIA = ['asistencia', 'empleados', 'permisos', 'tareas', 'pedidos', 'constancias', 'horas-extra', 'curriculums', 'materiales'];
 const DIAS_CORTOS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 const URL_PORTAL = APP_URL + 'postulaciones.html';
 
@@ -5762,6 +6098,59 @@ function leerCamposHorario(form, datos) {
 }
 
 /* ---------- Pestañas del autoservicio (Asistencia · Trabajo · Trámites) ---------- */
+/** Prepara solo los bloques disponibles para esta identidad antes de mostrar el panel. */
+function prepararBloquesEmp() {
+  const identidad = [S.sesion.email, S.sesion.rol, S.sesion.empleadoId, S.sesion.departamento].join('|');
+  if (S.identidadBloquesEmp !== identidad) {
+    S.identidadBloquesEmp = identidad;
+    S.cargasEmp = {};
+    Object.assign(S, { ped: null, mat: null, miAgenda: null, misPermisos: null, misEnc: [], misCons: [], misHx: [], pedFiltro: null });
+    ['mc-historial', 'mc-solicitudes', 'mc-pedidos', 'mc-material', 'mc-agenda-lista', 'mc-agenda-cuenta',
+      'mc-encuestas', 'mc-constancias', 'mc-horas-extra', 'mc-saldo', 'mc-permisos-lista'].forEach(id => { $('#' + id).textContent = ''; });
+    $('#mc-solicitudes-tarjeta').classList.add('hidden');
+    $$('[data-bloque-emp]').forEach(bloque => {
+      bloque.open = true;
+      bloque.querySelector('[data-estado-emp]').textContent = 'Cargando…';
+      bloque.querySelector('[data-estado-emp]').classList.remove('hidden');
+      bloque.querySelector('[data-cuerpo-emp]').classList.add('hidden');
+    });
+  }
+  $$('[data-bloque-emp]').forEach(bloque => {
+    const visible = S.sesion.empleadoId || (bloque.dataset.bloqueEmp === 'pedidos' && esGestion());
+    bloque.classList.toggle('hidden', !visible);
+  });
+}
+
+/** Vincula cada consulta a la sesión y descarta respuestas anteriores para el mismo bloque. */
+function iniciarCargaEmp(accion) {
+  S.cargasEmp ||= {};
+  const sesion = S.sesion, turno = {};
+  S.cargasEmp[accion] = turno;
+  const bloque = $(`[data-bloque-emp="${accion}"]`);
+  bloque.setAttribute('aria-busy', 'true');
+  return () => S.sesion === sesion && S.cargasEmp[accion] === turno;
+}
+
+/** Actualiza el estado interno del bloque y conserva los datos anteriores durante una recarga. */
+function finalizarCargaEmp(accion, error) {
+  const bloque = $(`[data-bloque-emp="${accion}"]`);
+  const estado = bloque.querySelector('[data-estado-emp]');
+  bloque.setAttribute('aria-busy', 'false');
+  if (error) {
+    estado.innerHTML = `No se pudo cargar. <button type="button" data-acc="recargar-bloque-emp" data-bloque="${accion}" class="btn-fantasma btn-sm min-h-[44px]">Reintentar</button>`;
+    estado.classList.remove('hidden');
+  } else {
+    estado.classList.add('hidden');
+    bloque.querySelector('[data-cuerpo-emp]').classList.remove('hidden');
+  }
+}
+
+/** Actualiza el bloque elegido desde su botón de reintento. */
+function recargarBloqueEmp(accion) {
+  const cargar = { pedidos: cargarPedidos, alertasMaterial: cargarMaterial, miAgenda: cargarMiAgenda, misPermisos: cargarMisPermisos }[accion];
+  return cargar ? cargar() : cargarTramites(accion);
+}
+
 /** Cambia de pestaña en la app del colaborador y carga lo que esa pestaña necesita. */
 function cambiarTabEmp(tab, { primera = false } = {}) {
   S.tabEmp = TABS_EMP.includes(tab) ? tab : 'asistencia';
@@ -5776,8 +6165,11 @@ function cambiarTabEmp(tab, { primera = false } = {}) {
 /** Vuelve a cargar los datos de la pestaña visible. */
 function refrescarTabEmp() {
   if (S.tabEmp === 'asistencia') { cargarHistorial(); cargarMisSolicitudes(); }
-  if (S.tabEmp === 'trabajo') { cargarPedidos(); cargarMaterial(); cargarMiAgenda(); }
-  if (S.tabEmp === 'tramites') { cargarTramites(); cargarMisPermisos(); }
+  if (S.tabEmp === 'trabajo') {
+    if (S.sesion.empleadoId || esGestion()) cargarPedidos();
+    if (S.sesion.empleadoId) { cargarMaterial(); cargarMiAgenda(); }
+  }
+  if (S.tabEmp === 'tramites' && S.sesion.empleadoId) { cargarTramites(); cargarMisPermisos(); }
 }
 
 function pintarInsigniasEmp() {
@@ -5899,15 +6291,15 @@ function verPausas(id) {
       <div class="space-y-2">${pausas.map((p, i) => `<div class="flex items-center gap-3 rounded-xl border border-slate-200 px-4 py-3">
         <i data-lucide="circle-pause" class="w-5 h-5 text-sky-600 shrink-0"></i>
         <div class="flex-1 min-w-0"><p class="font-semibold text-slate-800">${esc(p[0])} – ${esc(p[1])}</p><p class="text-xs text-slate-500">${esc(p[2])}${p[3] ? ' · registrada por ' + esc(p[3]) : ''}</p></div>
-        <button data-acc="quitar-pausa" data-id="${esc(a.ID)}" data-i="${i}" class="solo-rrhh btn-fantasma btn-sm text-rose-600"><i data-lucide="trash-2" class="w-4 h-4"></i>Quitar</button></div>`).join('')}</div>`,
+        <button data-acc="quitar-pausa" data-id="${esc(a.ID)}" data-i="${i}" data-pausa="${esc(JSON.stringify(p))}" class="solo-rrhh btn-fantasma btn-sm text-rose-600"><i data-lucide="trash-2" class="w-4 h-4"></i>Quitar</button></div>`).join('')}</div>`,
     pie: '<button data-acc="cerrar-modal" class="btn-primario">Cerrar</button>'
   });
 }
 
-async function quitarPausa(id, i) {
+async function quitarPausa(id, i, pausa) {
   if (!await confirmar('Ese tiempo volverá a contar como trabajado.', { titulo: '¿Quitar esta pausa?', boton: 'Quitar' })) return;
   try {
-    const r = await api('eliminarPausa', { registroId: id, indice: Number(i) }, { texto: 'Quitando pausa…' });
+    const r = await api('eliminarPausa', { registroId: id, indice: Number(i), pausa }, { texto: 'Quitando pausa…' });
     toast('Pausa quitada.', 'ok');
     if (S.sesion.marcajeHoy && S.sesion.marcajeHoy.ID === r.ID) { S.sesion.marcajeHoy = r; pintarEstadoMarcaje(); }
     cerrarModal(); invalidarCache();
@@ -5924,17 +6316,20 @@ const ORDEN_PRIORIDAD = { Urgente: 0, Alta: 1, Media: 2, Baja: 3 };
 
 /** Trae los pedidos que puede ver la persona y vuelve a pintar las vistas abiertas. */
 async function cargarPedidos({ silencioso = true } = {}) {
+  const vigente = iniciarCargaEmp('pedidos');
   try {
-    S.ped = await api('pedidos', {}, { silencioso });
+    const d = await api('pedidos', {}, { silencioso });
+    if (!vigente()) return;
+    S.ped = d;
     if (S.sesion && S.sesion.empleadoId) {
       S.sesion.misPedidosActivos = S.ped.pedidos.filter(x => pedidoEsMiTurno(x) || (x.Estado === 'Listo para entregar' && x.CreadoPor === S.sesion.email)).length;
       pintarInsigniasEmp();
     }
-    if (!$('#v-marcaje').classList.contains('hidden')) pintarPedidosEmp();
+    if (!$('#v-marcaje').classList.contains('hidden')) { pintarPedidosEmp(); finalizarCargaEmp('pedidos'); }
     if (S.seccion === 'pedidos' && !$('#v-admin').classList.contains('hidden')) pintarPedidosAdmin();
   } catch (e) {
-    const el = $('#mc-pedidos');
-    if (el && !$('#v-marcaje').classList.contains('hidden')) el.innerHTML = `<div class="tarjeta p-5 text-sm text-rose-600">${esc(e.message)}</div>`;
+    if (!vigente()) return;
+    if (!$('#v-marcaje').classList.contains('hidden')) finalizarCargaEmp('pedidos', e);
     else toast(e.message, 'error');
   }
 }
@@ -5942,7 +6337,10 @@ async function cargarPedidos({ silencioso = true } = {}) {
 const etapaActual = x => x.Etapas[x.EtapaActual] || null;
 /** ¿La etapa le corresponde a esta persona? (es la responsable o es de su departamento) */
 const esMiEtapa = et => !!et && !!S.sesion.empleadoId && normalizar(et.dep) === normalizar(S.sesion.departamento);
-const pedidoEsMiTurno = x => x.Estado === 'En producción' && esMiEtapa(etapaActual(x)) && etapaActual(x).estado !== 'Por revisar';
+const esEtapaDiseno = et => !!et && normalizar(et.dep) === 'diseno';
+const esMiAsignacionPedido = et => !!S.sesion.empleadoId && et?.responsableId === S.sesion.empleadoId;
+const pedidoEsMiTurno = x => x.Estado === 'En producción' && esMiEtapa(etapaActual(x)) && etapaActual(x).estado !== 'Por revisar' &&
+  (!etapaActual(x).responsableId || esMiAsignacionPedido(etapaActual(x)));
 const porRevisar = x => x.Estado === 'En producción' && etapaActual(x)?.estado === 'Por revisar';
 
 /** Barra de etapas: Ventas → Diseño → Impresión → … → Cliente. */
@@ -5965,14 +6363,26 @@ function accionesPedidoHTML(x) {
   const s = S.sesion, rr = s.rol === 'RRHH', creador = x.CreadoPor === s.email, et = etapaActual(x), b = [];
   const btn = (acc, txt, icono, cls = 'btn-sec', extra = '') => `<button data-acc="${acc}" data-id="${esc(x.ID)}" ${extra} class="${cls} btn-sm"><i data-lucide="${icono}" class="w-4 h-4"></i>${txt}</button>`;
   if (x.Estado === 'Por autorizar' && rr) { b.push(btn('autorizar-pedido', 'Autorizar', 'check', 'btn-primario')); b.push(btn('no-autorizar-pedido', 'No autorizar', 'x')); }
+  const diseno = esEtapaDiseno(et), mio = esMiAsignacionPedido(et);
+  if (x.Estado === 'En producción' && diseno && et.responsableId && (mio || rr) &&
+      (S.ped.disenadores || []).some(e => e.id !== et.responsableId)) {
+    b.push(btn('reasignar-pedido', 'Reasignar', 'users'));
+  }
   if (porRevisar(x)) {
     if (rr) { b.push(btn('revisar-pedido', 'Aprobar trabajo', 'check-check', 'btn-primario', 'data-ok="1"')); b.push(btn('revisar-pedido', 'Rechazar', 'x', 'btn-sec', 'data-ok="0"')); }
     return b.join('') + (rr ? '' : `<span class="text-xs font-semibold text-violet-700 py-1.5">🔎 Esperando la revisión de RRHH</span>`);
   }
-  if (x.Estado === 'En producción' && (rr || esMiEtapa(et))) {
-    if (et.estado === 'Pendiente') b.push(btn('mover-pedido', 'Tomar', 'hand', 'btn-sec', 'data-accion="tomar"'));
-    b.push(btn('mover-pedido', 'Listo: pasar a ' + (x.Etapas[x.EtapaActual + 1] ? x.Etapas[x.EtapaActual + 1].dep : 'Ventas'), 'circle-check', 'btn-primario', 'data-accion="listo"'));
-    if (x.EtapaActual > 0) b.push(btn('mover-pedido', 'Devolver', 'undo-2', 'btn-sec', 'data-accion="devolver"'));
+  if (x.Estado === 'En producción' && et && (rr || esMiEtapa(et))) {
+    if (diseno ? !et.responsableId && esMiEtapa(et) : et.estado === 'Pendiente') {
+      b.push(btn('mover-pedido', diseno ? 'Tomar pedido' : 'Tomar', 'hand', 'btn-sec', 'data-accion="tomar"'));
+    }
+    if (!diseno || (mio && esMiEtapa(et))) {
+      if (et.estado === 'En proceso') b.push(btn('etiquetar-pedido', 'Cambiar etiqueta', 'tag'));
+      const siguiente = x.Etapas[x.EtapaActual + 1]?.dep || 'Ventas';
+      b.push(btn('mover-pedido', (diseno && normalizar(siguiente) === 'impresion' ? 'Pasar a ' : 'Listo: pasar a ') + esc(siguiente),
+        'circle-check', 'btn-primario', 'data-accion="listo"'));
+      if (x.EtapaActual > 0) b.push(btn('mover-pedido', 'Devolver', 'undo-2', 'btn-sec', 'data-accion="devolver"'));
+    }
   }
   if (x.Estado === 'Listo para entregar' && (creador || rr || s.puedeCrearPedidos)) b.push(btn('mover-pedido', 'Ya avisé al cliente', 'phone', 'btn-primario', 'data-accion="avisado"'));
   if (['Listo para entregar', 'Cliente avisado'].includes(x.Estado) && (creador || rr || s.puedeCrearPedidos)) b.push(btn('mover-pedido', 'Entregado', 'package-check', x.Estado === 'Cliente avisado' ? 'btn-primario' : 'btn-sec', 'data-accion="entregado"'));
@@ -5997,6 +6407,7 @@ function tarjetaPedido(x) {
       <ul class="mt-2 text-sm text-slate-700 space-y-0.5">${x.Items.slice(0, 4).map(i => `<li><b class="tabular-nums">${esc(fmtNum(i.c))}</b> × ${esc(i.d)}</li>`).join('')}${x.Items.length > 4 ? `<li class="text-xs text-slate-400">y ${x.Items.length - 4} más…</li>` : ''}</ul>
       <p class="mt-1 text-xs ${vence === 'vencido' ? 'text-rose-600 font-semibold' : vence === 'pronto' ? 'text-amber-600 font-semibold' : 'text-slate-500'}">
         ${x.FechaLimite ? `Entrega: ${esc(fmtFechaCorta(x.FechaLimite))}${vence === 'vencido' ? ' (vencido)' : ''}` : 'Sin fecha de entrega'}${et && x.Estado === 'En producción' ? ` · En ${esc(et.dep)}${et.estado === 'En proceso' ? ' (en proceso)' : et.estado === 'Por revisar' ? ' (revisión de RRHH)' : ''}` : ''}</p>
+      ${et && (et.responsableNombre || et.etiqueta) ? `<p class="mt-2 text-xs text-slate-600 break-words">${[et.responsableNombre, et.etiqueta].filter(Boolean).map(esc).join(' · ')}</p>` : ''}
       <div class="mt-3">${etapasHTML(x)}</div>
     </button>
     ${x.Estado === 'No autorizado' && x.Motivo ? `<p class="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700"><b>Motivo:</b> ${esc(x.Motivo)}</p>` : ''}
@@ -6011,25 +6422,64 @@ function pintarPedidosEmp() {
   const el = $('#mc-pedidos');
   if (!el || !S.ped) return;
   const lista = S.ped.pedidos;
+  const diseno = normalizar(S.sesion.departamento) === 'diseno';
+  const asignados = diseno ? lista.filter(x => PEDIDO_ACTIVO.includes(x.Estado) && x.Etapas.some(esMiAsignacionPedido)) : [];
   const grupos = {
-    turno: lista.filter(x => pedidoEsMiTurno(x) || (porRevisar(x) && esMiEtapa(etapaActual(x)))),   // también lo que espera revisión de RRHH
+    turno: lista.filter(x => pedidoEsMiTurno(x) || (porRevisar(x) && esMiEtapa(etapaActual(x)))),
     mios: lista.filter(x => x.CreadoPor === S.sesion.email && PEDIDO_ACTIVO.includes(x.Estado)),
     activos: lista.filter(x => PEDIDO_ACTIVO.includes(x.Estado)),
     cerrados: lista.filter(x => !PEDIDO_ACTIVO.includes(x.Estado))
   };
-  if (!S.pedFiltro) S.pedFiltro = grupos.turno.length ? 'turno' : (S.ped.puedeCrear ? 'mios' : 'activos');
-  const etiquetas = { turno: 'Mi turno', mios: 'Creados por mí', activos: 'Todos activos', cerrados: 'Cerrados' };
-  const visibles = (grupos[S.pedFiltro] || []).slice().sort((a, b) => (ORDEN_PRIORIDAD[a.Prioridad] - ORDEN_PRIORIDAD[b.Prioridad]) || String(a.FechaLimite || '9').localeCompare(String(b.FechaLimite || '9')));
+  if (diseno) grupos.diseno = grupos.activos.filter(x => x.Etapas.some(esEtapaDiseno));
+  if (!S.pedFiltro || !grupos[S.pedFiltro]) S.pedFiltro = diseno ? 'diseno' : grupos.turno.length ? 'turno' : (S.ped.puedeCrear ? 'mios' : 'activos');
+  const etiquetas = { ...(diseno ? { diseno: 'Diseño' } : {}), turno: 'Mi turno', mios: 'Creados por mí', activos: 'Todos activos', cerrados: 'Cerrados' };
+  const ordenar = (a, b) => (ORDEN_PRIORIDAD[a.Prioridad] - ORDEN_PRIORIDAD[b.Prioridad]) || String(a.FechaLimite || '9').localeCompare(String(b.FechaLimite || '9'));
+  const visibles = grupos[S.pedFiltro].filter(x => !asignados.includes(x)).sort(ordenar);
   el.innerHTML = `<div class="tarjeta">
       <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
-        <div class="min-w-0"><h3 class="titulo-tarjeta">🧾 Pedidos de clientes</h3><p class="text-xs text-slate-400">${lista.filter(pedidoEsMiTurno).length ? `${lista.filter(pedidoEsMiTurno).length} esperando por tu departamento` : 'Nada pendiente en tu etapa'}</p></div>
+        <div class="min-w-0"><h3 class="titulo-tarjeta">Resumen de pedidos</h3><p class="text-xs text-slate-400">${lista.filter(pedidoEsMiTurno).length ? `${lista.filter(pedidoEsMiTurno).length} esperando por tu departamento` : 'Nada pendiente en tu etapa'}</p></div>
         ${S.ped.puedeCrear ? '<button data-acc="nuevo-pedido" class="btn-primario btn-sm shrink-0"><i data-lucide="plus" class="w-4 h-4"></i>Nuevo</button>' : ''}
       </div>
       <div class="px-4 py-3 flex gap-2 overflow-x-auto scroll-fino">${Object.keys(etiquetas).filter(k => k !== 'mios' || S.ped.puedeCrear).map(k => `<button data-acc="ped-filtro" data-f="${k}"
         class="shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold border ${S.pedFiltro === k ? 'bg-navy-900 text-white border-navy-900' : 'border-slate-300 text-slate-600'}">${etiquetas[k]} (${grupos[k].length})</button>`).join('')}</div>
     </div>
-    <div class="space-y-3 mt-3">${visibles.length ? visibles.map(tarjetaPedido).join('') : `<div class="tarjeta p-6 text-center text-sm text-slate-400">${S.pedFiltro === 'turno' ? '¡Al día! No hay pedidos esperando por tu departamento.' : 'No hay pedidos en esta lista.'}</div>`}</div>`;
+    ${diseno ? `<section class="space-y-3 mt-3" aria-label="Mis pedidos"><h4 class="text-sm font-bold px-1">Mis pedidos (${asignados.length})</h4>${asignados.length ? asignados.sort(ordenar).map(tarjetaPedido).join('') : '<p class="text-xs text-slate-500 px-1">Todavía no tienes pedidos asignados.</p>'}</section>` : ''}
+    <div class="space-y-3 mt-3">${diseno && S.pedFiltro === 'diseno' && visibles.length ? '<h4 class="text-sm font-bold px-1">Otros pedidos de Diseño</h4>' : ''}${visibles.length ? visibles.map(tarjetaPedido).join('') : `<div class="tarjeta p-6 text-center text-sm text-slate-400">${S.pedFiltro === 'turno' ? '¡Al día! No hay pedidos esperando por tu departamento.' : 'No hay pedidos en esta lista.'}</div>`}</div>`;
   iconos();
+}
+
+/** Lista los tramos medidos y sus totales por etapa, tipo y responsable. */
+function tiemposPedidoHTML(x) {
+  const tiempos = x.Tiempos || [];
+  if (!tiempos.length) return '';
+  const totales = new Map();
+  tiempos.forEach(t => {
+    const clave = JSON.stringify([t.etapa, t.tipo, t.responsableId]);
+    if (!totales.has(clave)) totales.set(clave, { ...t, minutos: 0 });
+    totales.get(clave).minutos += t.minutos;
+  });
+  const titulo = t => `${t.etapa + 1}. ${t.departamento} · ${t.tipo}${t.responsable ? ' · ' + t.responsable : ''}`;
+  return `<div><p class="etiqueta">Tiempos laborables</p>
+    <ul class="space-y-1 text-sm">${[...totales.values()].map(t => `<li>${esc(titulo(t))} · <b>${fmtNum(Math.round(t.minutos * 100) / 100)} min</b></li>`).join('')}</ul>
+    <details class="mt-2 text-xs text-slate-600">
+      <summary class="cursor-pointer font-semibold">Ver tramos medidos</summary>
+      <ul class="space-y-2 mt-2">${tiempos.map(t => `<li>${esc(titulo(t))} · <b>${fmtNum(t.minutos)} min</b><br>${esc(String(t.desde).slice(0, 16))} a ${esc(String(t.hasta).slice(0, 16))}</li>`).join('')}</ul>
+    </details></div>`;
+}
+
+/** Muestra notas visibles y permite completar las propias. */
+function notasPedidoHTML(x) {
+  const lectura = S.sesion.rol === 'DIRECCION';
+  return `<section class="space-y-2"><div class="flex flex-wrap items-center justify-between gap-2">
+    <h4 class="etiqueta mb-0">Notas y recordatorios</h4>
+    ${lectura ? '' : `<button data-acc="nota-pedido" data-id="${esc(x.ID)}" class="btn-sec btn-sm">Agregar nota</button>`}</div>
+    ${(x.Notas || []).slice().reverse().map(n => `<div class="rounded-lg border border-slate-200 p-3">
+      <p class="text-sm whitespace-pre-line break-words">${esc(n.texto)}</p>
+      <p class="text-xs text-slate-500 mt-1">${esc(n.autor)} · ${esc(String(n.creada).slice(0, 16))}
+        ${n.aviso ? ' · Aviso privado ' + esc(String(n.aviso).slice(0, 16)) : ''}
+        ${n.completada ? ' · Completada ' + esc(String(n.completada).slice(0, 16)) : ''}</p>
+      ${!lectura && n.propia && !n.completada ? `<button data-acc="completar-nota-pedido" data-id="${esc(x.ID)}" data-nota="${esc(n.id)}" class="btn-sec btn-sm mt-2">Completar</button>` : ''}
+    </div>`).join('') || '<p class="text-xs text-slate-500">Todavía no hay notas.</p>'}</section>`;
 }
 
 /** Detalle completo del pedido con su historial. */
@@ -6051,9 +6501,12 @@ function verPedido(id) {
       <div><p class="etiqueta">Productos y cantidades</p><div class="rounded-xl border border-slate-200 divide-y divide-slate-100">${x.Items.map(i => `<div class="flex justify-between gap-3 px-4 py-2 text-sm"><span>${esc(i.d)}</span><b class="tabular-nums">${esc(fmtNum(i.c))}</b></div>`).join('')}</div></div>
       ${x.Descripcion ? `<div><p class="etiqueta">Descripción</p><p class="text-sm whitespace-pre-line">${esc(x.Descripcion)}</p></div>` : ''}
       <div><p class="etiqueta">Etapas y responsables</p><div class="space-y-1.5">${x.Etapas.map((e, i) => `<div class="flex items-center gap-2 text-sm"><span class="etapa-punto ${e.estado === 'Listo' ? 'bg-emerald-500 text-white' : i === x.EtapaActual && x.Estado === 'En producción' ? 'bg-oro-400 text-navy-950' : 'bg-slate-200 text-slate-500'}">${i + 1}</span>
-        <b>${esc(e.dep)}</b><span class="text-slate-500">· ${esc(e.estado || 'Pendiente')}${e.fin ? ' el ' + esc(String(e.fin).slice(0, 16)) : ''}</span></div>`).join('')}</div></div>
+        <div class="min-w-0 break-words"><b>${esc(e.dep)}</b><span class="text-slate-500"> · ${esc(e.estado || 'Pendiente')}${e.fin ? ' el ' + esc(String(e.fin).slice(0, 16)) : ''}</span>
+        ${e.responsableNombre ? `<p class="text-xs">${esc(e.responsableNombre)}</p>` : ''}${e.etiqueta ? `<p class="text-xs font-semibold">${esc(e.etiqueta)}</p>` : ''}</div></div>`).join('')}</div></div>
       ${(x.Errores || []).length ? `<div><p class="etiqueta">Rechazos de RRHH (cuentan como errores del departamento)</p><div class="space-y-1">${x.Errores.map(e => `<p class="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700"><b>${esc(e.dep)}</b> · ${esc(String(e.fecha).slice(0, 16))} · ${esc(e.motivo)}${e.perdida ? ` · <b>Pérdida de material:</b> ${esc(e.detalle)}` : ''}</p>`).join('')}</div></div>` : ''}
       ${detalleEncuestaCliente(x)}
+      ${tiemposPedidoHTML(x)}
+      ${notasPedidoHTML(x)}
       <div><p class="etiqueta">Historial</p><div class="space-y-1 text-xs text-slate-600">${x.Historial.slice().reverse().map(h => `<p><span class="text-slate-400">${esc(String(h[0]).slice(0, 16))}</span> · ${esc(h[1])}${rr ? ` <span class="text-slate-400">(${esc(h[2])})</span>` : ''}</p>`).join('')}</div></div>
     </div>`,
     pie: `<div class="flex flex-wrap gap-2 mr-auto">${S.sesion.rol === 'DIRECCION' ? '' : accionesPedidoHTML(x)}</div><button data-acc="cerrar-modal" class="btn-sec">Cerrar</button>`
@@ -6150,16 +6603,68 @@ async function guardarPedidoForm() {
   } catch (e) { toast(e.message, 'error', 7000); }
 }
 
+/** Abre el formulario para una etiqueta, una reasignación o una nota. */
+function formActividadPedido(id, accion) {
+  const x = S.ped?.pedidos.find(p => p.ID === id);
+  if (!x) return;
+  const et = etapaActual(x);
+  let titulo, campos;
+  if (accion === 'etiquetar') {
+    titulo = 'Cambiar etiqueta';
+    const etiquetas = [...new Set([...(S.ped.etiquetas || []), ...(x.Etiquetas || []), et.etiqueta].filter(Boolean))];
+    campos = `<label class="block">Etiqueta<select name="etiqueta" class="campo">${opciones(etiquetas, et.etiqueta, 'Sin etiqueta')}</select></label>
+      <label class="block">Otra etiqueta (opcional)<input name="otra" class="campo" maxlength="80"></label>
+      <label class="block">Nota (opcional)<textarea name="motivo" class="campo" maxlength="300" rows="2"></textarea></label>`;
+  } else if (accion === 'reasignar') {
+    titulo = 'Reasignar pedido';
+    const personas = (S.ped.disenadores || []).filter(e => e.id !== et.responsableId).map(e => ({ v: e.id, t: e.nombre }));
+    campos = `<label class="block">Nuevo responsable<select name="persona" class="campo" required>${opciones(personas, '', 'Selecciona un diseñador')}</select></label>`;
+  } else {
+    titulo = 'Agregar nota';
+    const permiteAviso = x.Estado === 'En producción' && esEtapaDiseno(et) && esMiAsignacionPedido(et) && esMiEtapa(et);
+    campos = `<label class="block">Nota<textarea name="texto" class="campo" maxlength="500" rows="3" required></textarea></label>
+      ${permiteAviso ? '<label class="block">Aviso privado (opcional, hora de Caracas)<input name="aviso" type="datetime-local" class="campo min-w-0"></label><p class="text-xs text-slate-500">Si programas un aviso, solo tú podrás ver esta nota.</p>' : ''}`;
+  }
+  abrirModal({ titulo, volver: () => verPedido(id), cuerpo: `<form id="f-actividad-pedido" class="space-y-3" data-id="${esc(id)}" data-accion="${esc(accion)}" data-etapa="${x.EtapaActual}" onsubmit="return false">${campos}</form>`,
+    pie: '<button data-acc="cancelar-modal" class="btn-sec">Cancelar</button><button data-acc="guardar-actividad-pedido" class="btn-primario">Guardar</button>' });
+}
+
+/** Guarda el cambio y vuelve al detalle del pedido actualizado. */
+async function guardarActividadPedido() {
+  const f = $('#f-actividad-pedido');
+  if (!f || !f.reportValidity()) return;
+  const { id, accion, etapa } = f.dataset;
+  const datos = new FormData(f);
+  const parametros = { id, accion, etapa };
+  if (accion === 'reasignar') parametros.responsableId = datos.get('persona');
+  if (accion === 'etiquetar') { parametros.etiqueta = datos.get('otra').trim() || datos.get('etiqueta'); parametros.nota = datos.get('motivo'); }
+  if (accion === 'nota') { parametros.texto = datos.get('texto'); parametros.aviso = datos.get('aviso'); }
+  await actualizarActividadPedido(accion === 'nota' ? 'notaPedido' : 'moverPedido', parametros);
+}
+
+/** Actualiza notas o etapas sin perder el contexto del pedido abierto. */
+async function actualizarActividadPedido(accion, datos) {
+  try {
+    await api(accion, datos, { texto: 'Guardando…' });
+    await cargarPedidos();
+    verPedido(datos.id);
+    toast('Cambios guardados.', 'ok');
+  } catch (e) { toast(e.message, 'error'); }
+}
+
 /** Avanza, devuelve, cierra o cancela un pedido. */
 async function moverPedido(id, accion) {
   const x = S.ped?.pedidos.find(p => p.ID === id);
   let nota = '';
+  if (accion === 'tomar' && esEtapaDiseno(x && etapaActual(x)) &&
+    !await confirmar('Quedarás a cargo de la etapa de Diseño.', { titulo: '¿Tomar pedido?', boton: 'Tomar pedido', peligro: false })) return;
   if (accion === 'devolver') { nota = await dialogo({ titulo: '¿Qué hay que corregir?', mensaje: `El pedido regresa a ${x ? x.Etapas[x.EtapaActual - 1].dep : 'la etapa anterior'} y se le avisa.`, boton: 'Devolver', conTexto: true, placeholder: 'Ej.: falta el sangrado en el arte' }); if (!nota) return; }
   if (accion === 'cancelar') { nota = await dialogo({ titulo: '¿Cancelar el pedido?', mensaje: 'Se avisará a quienes están trabajando en él.', boton: 'Cancelar pedido', peligro: true, conTexto: true, placeholder: 'Motivo de la cancelación' }); if (!nota) return; }
   if (accion === 'entregado' && !await confirmar('El pedido se cerrará como entregado al cliente.', { titulo: '¿Pedido entregado?', boton: 'Sí, entregado', peligro: false })) return;
   try {
-    const r = await api('moverPedido', { id, accion, nota }, { texto: 'Actualizando pedido…' });
-    const textos = { tomar: 'Pedido tomado: ya es tuyo.', listo: r.Estado === 'Listo para entregar' ? '¡Pedido listo! Ventas ya recibió el aviso.' : `Listo. Se avisó a ${etapaActual(r)?.dep}.`,
+    const r = await api('moverPedido', { id, accion, nota, etapa: x?.EtapaActual }, { texto: 'Actualizando pedido…' });
+    const textos = { tomar: esEtapaDiseno(x && etapaActual(x)) ? 'Pedido asignado a ti.' : 'Etapa en proceso.',
+      listo: porRevisar(r) ? 'Trabajo enviado a revisión de RRHH.' : r.Estado === 'Listo para entregar' ? '¡Pedido listo! Ventas ya recibió el aviso.' : `Listo. Se avisó a ${etapaActual(r)?.dep}.`,
       devolver: 'Pedido devuelto con tu nota.', avisado: 'Marcado: cliente avisado.', entregado: '¡Pedido entregado!', cancelar: 'Pedido cancelado.' };
     toast(textos[accion], 'ok');
     cerrarModal();
@@ -6186,6 +6691,33 @@ async function cargarPedidosAdmin() {
   await cargarPedidos();
 }
 
+/** Resume los tramos cerrados por departamento con los filtros del tablero. */
+function pintarTiemposPedidosAdmin(pedidos, departamento) {
+  const el = $('#pd-tiempos');
+  if (!el) return;
+  const tipos = ['Espera', 'Ejecución', 'Retrabajo de RRHH', 'Retrabajo del cliente', 'Retrabajo del departamento'];
+  const grupos = new Map();
+  pedidos.forEach(x => (x.Tiempos || []).forEach(t => {
+    if (departamento && t.departamento !== departamento) return;
+    if (!grupos.has(t.departamento)) grupos.set(t.departamento, new Map());
+    const totales = grupos.get(t.departamento);
+    totales.set(t.tipo, (totales.get(t.tipo) || 0) + t.minutos);
+  }));
+  if (!grupos.size) { el.innerHTML = ''; return; }
+  let detalle = $('details', el);
+  if (!detalle) {
+    el.innerHTML = '<details class="tarjeta px-4 py-3"><summary class="cursor-pointer font-semibold">Tiempos laborables por departamento</summary><div class="grid gap-3 sm:grid-cols-2 mt-3"></div></details>';
+    detalle = $('details', el);
+  }
+  $('div', detalle).innerHTML = [...grupos].sort(([a], [b]) => a.localeCompare(b, 'es')).map(([dep, totales]) => `
+    <section class="rounded-xl border border-slate-200 px-3 py-2 min-w-0">
+      <h4 class="font-semibold text-sm break-words">${esc(dep)}</h4>
+      <dl class="space-y-1 mt-1">${tipos.filter(t => totales.has(t)).map(t => `
+        <div class="flex justify-between gap-2 text-xs"><dt>${esc(t)}</dt><dd class="font-semibold shrink-0">${fmtMin(totales.get(t))}</dd></div>`).join('')}</dl>
+    </section>`).join('');
+}
+
+/** Pinta el tablero, los tiempos medidos y la tabla de pedidos. */
 function pintarPedidosAdmin() {
   if (!S.ped) return;
   const q = normalizar($('#pd-buscar').value.trim()), est = $('#pd-estado').value, dep = $('#pd-depto').value, pr = $('#pd-prio').value;
@@ -6194,6 +6726,7 @@ function pintarPedidosAdmin() {
     (!dep || x.Etapas.some(e => e.dep === dep)) &&
     (!q || normalizar([x.Numero, x.Cliente, x.Descripcion, x.CreadorNombre, x.Items.map(i => i.d).join(' ')].join(' ')).includes(q)))
     .sort((a, b) => (ORDEN_PRIORIDAD[a.Prioridad] - ORDEN_PRIORIDAD[b.Prioridad]) || String(a.FechaLimite || '9').localeCompare(String(b.FechaLimite || '9')));
+  pintarTiemposPedidosAdmin(lista, dep);
   const activos = todos.filter(x => PEDIDO_ACTIVO.includes(x.Estado));
   const vencidos = activos.filter(x => x.FechaLimite && x.FechaLimite < hoyStr() && x.Estado !== 'Cliente avisado');
   // Los contadores del menú y de la franja "Pendientes" siguen a la lista recién cargada
@@ -6233,34 +6766,51 @@ function pintarPedidosAdmin() {
 }
 
 /* ---------- Trámites: encuestas y constancias del colaborador ---------- */
-async function cargarTramites() {
-  if (!$('#mc-encuestas')) return;
-  if (!S.sesion?.empleadoId) { $('#mc-encuestas').innerHTML = ''; $('#mc-constancias').innerHTML = ''; return; }
-  try {
-    const [enc, cons, hx] = await Promise.all([api('misEncuestas', {}, { silencioso: true }), api('misConstancias', {}, { silencioso: true }), api('misConsultasExtra', {}, { silencioso: true })]);
-    S.misEnc = enc.encuestas; S.misCons = cons; S.misHx = hx;
-    S.sesion.misEncuestasPendientes = S.misEnc.filter(e => !e.respondida).length;
-    pintarInsigniasEmp();
-    pintarTramites();
-  } catch (e) { $('#mc-constancias').innerHTML = `<div class="tarjeta p-5 text-sm text-rose-600">${esc(e.message)}</div>`; }
+/** Carga cada trámite de forma independiente para mostrar sus datos apenas estén disponibles. */
+function cargarTramites(solo) {
+  if (!S.sesion?.empleadoId) return;
+  const tramites = {
+    misEncuestas: datos => {
+      S.misEnc = datos.encuestas;
+      S.sesion.misEncuestasPendientes = S.misEnc.filter(e => !e.respondida).length;
+      pintarInsigniasEmp();
+      pintarMisEncuestas();
+    },
+    misConstancias: datos => { S.misCons = datos; pintarMisConstancias(); },
+    misConsultasExtra: datos => { S.misHx = datos; pintarMisHorasExtra(); }
+  };
+  return Promise.all(Object.entries(tramites).filter(([accion]) => !solo || accion === solo).map(async ([accion, pintar]) => {
+    const vigente = iniciarCargaEmp(accion);
+    try {
+      const datos = await api(accion, {}, { silencioso: true });
+      if (!vigente()) return;
+      pintar(datos);
+      finalizarCargaEmp(accion);
+    } catch (e) { if (vigente()) finalizarCargaEmp(accion, e); }
+  }));
 }
 
 const ESTILO_CONSTANCIA = { Pendiente: 'bg-amber-100 text-amber-700', Aprobada: 'bg-emerald-100 text-emerald-700', Rechazada: 'bg-rose-100 text-rose-700' };
 
-function pintarTramites() {
+/** Dibuja las encuestas disponibles y muestra también el estado vacío. */
+function pintarMisEncuestas() {
   const enc = S.misEnc || [];
   $('#mc-encuestas').innerHTML = enc.length ? `<div class="tarjeta">
-    <div class="px-5 py-4 border-b border-slate-100"><h3 class="titulo-tarjeta">📊 Encuestas de clima laboral</h3><p class="text-xs text-slate-400">Son anónimas: nadie puede ver qué respondiste.</p></div>
+    <div class="px-5 py-4 border-b border-slate-100"><h3 class="titulo-tarjeta">Encuestas disponibles</h3><p class="text-xs text-slate-400">Son anónimas: nadie puede ver qué respondiste.</p></div>
     <div class="divide-y divide-slate-100">${enc.map(e => `<div class="px-5 py-3.5 flex items-center gap-3">
       <span class="h-10 w-10 shrink-0 rounded-xl flex items-center justify-center ${e.respondida ? 'bg-emerald-50 text-emerald-700' : 'bg-oro-100 text-oro-700'}"><i data-lucide="${e.respondida ? 'check' : 'smile'}" class="w-5 h-5"></i></span>
       <div class="flex-1 min-w-0"><p class="text-sm font-semibold text-slate-800">${esc(e.Titulo)}</p><p class="text-xs text-slate-500">${e.Preguntas.length} preguntas${e.Cierre ? ' · hasta el ' + esc(fmtFecha(e.Cierre)) : ''}</p></div>
-      ${e.respondida ? '<span class="text-xs font-semibold text-emerald-700">Respondida</span>' : `<button data-acc="responder-encuesta" data-id="${esc(e.ID)}" class="btn-primario btn-sm">Responder</button>`}</div>`).join('')}</div></div>` : '';
-  pintarMisHorasExtra();
+      ${e.respondida ? '<span class="text-xs font-semibold text-emerald-700">Respondida</span>' : `<button data-acc="responder-encuesta" data-id="${esc(e.ID)}" class="btn-primario btn-sm">Responder</button>`}</div>`).join('')}</div></div>` : '<p class="px-3 py-3 text-sm text-slate-500">No tienes encuestas disponibles.</p>';
+  iconos();
+}
+
+/** Dibuja las constancias que la persona puede solicitar o descargar. */
+function pintarMisConstancias() {
   const cons = S.misCons || [];
   $('#mc-constancias').innerHTML = `<div class="tarjeta">
     <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
       <div class="flex items-center gap-3 min-w-0"><span class="h-11 w-11 rounded-xl bg-marca-50 text-marca-700 flex items-center justify-center shrink-0"><i data-lucide="file-badge" class="w-5 h-5"></i></span>
-        <div class="min-w-0"><p class="font-semibold text-slate-800">Constancia de trabajo</p><p class="text-xs text-slate-500">RRHH la aprueba y te llega lista en PDF.</p></div></div>
+        <div class="min-w-0"><p class="font-semibold text-slate-800">Solicitud de constancia</p><p class="text-xs text-slate-500">RRHH la aprueba y te llega lista en PDF.</p></div></div>
       <button data-acc="solicitar-constancia" class="btn-primario btn-sm shrink-0">Solicitar</button></div>
     <div class="divide-y divide-slate-100">${cons.map(c => `<div class="px-5 py-3 flex items-center gap-3">
       <div class="flex-1 min-w-0"><p class="text-sm font-semibold text-slate-800">${esc(c.Tipo)}</p>
@@ -6467,14 +7017,13 @@ async function verResultadosEncuesta(id) {
 
 /* ---------- Panel: constancias ---------- */
 async function cargarConstanciasAdmin() {
-  try { [S.cons, S.hx] = await Promise.all([api('constancias', {}, { silencioso: !!S.cons }), api('consultasExtra', {}, { silencioso: true })]); if (!S.empleados.length) await asegurarCatalogo(); pintarConstanciasAdmin(); } catch (e) { toast(e.message, 'error'); }
+  try { S.cons = await api('constancias', {}, { silencioso: !!S.cons }); if (!S.empleados.length) await asegurarCatalogo(); pintarConstanciasAdmin(); } catch (e) { toast(e.message, 'error'); }
 }
 
 function pintarConstanciasAdmin() {
   if (!S.cons) return;
   const lista = S.cons.slice().sort((a, b) => ((a.Estado === 'Pendiente') === (b.Estado === 'Pendiente') ? 0 : a.Estado === 'Pendiente' ? -1 : 1));
   S.sesion.constanciasPendientes = S.cons.filter(c => c.Estado === 'Pendiente').length;
-  if (Array.isArray(S.hx)) S.sesion.consultasExtraPendientes = S.hx.filter(c => c.Estado === 'Pendiente').length;
   aplicarPendientes();
   renderTabla('co-tabla', 't-constancias', [
     { t: 'Persona', v: c => `<button data-acc="ver-expediente" data-id="${esc(c.EmpleadoID)}" class="font-semibold text-slate-800 hover:text-marca-700 text-left">${esc(nombreCompleto(empPorId(c.EmpleadoID)) || c.EmpleadoID)}</button><div class="text-xs text-slate-500">${esc(empPorId(c.EmpleadoID)?.Departamento || '')}</div>`, s: c => nombreCompleto(empPorId(c.EmpleadoID)), c: c => nombreCompleto(empPorId(c.EmpleadoID)) },
@@ -6486,7 +7035,6 @@ function pintarConstanciasAdmin() {
     { t: '', v: c => `<div class="flex justify-end gap-1 whitespace-nowrap no-print">${c.Estado === 'Pendiente' ? `<button data-acc="aprobar-constancia" data-id="${esc(c.ID)}" class="solo-rrhh btn-primario btn-sm"><i data-lucide="check" class="w-4 h-4"></i>Aprobar y generar</button>
         <button data-acc="rechazar-constancia" data-id="${esc(c.ID)}" class="solo-rrhh btn-sec btn-sm">Rechazar</button>` : ''}${c.FileID ? `<button data-acc="ver-constancia" data-id="${esc(c.ID)}" class="btn-fantasma btn-sm" title="Ver PDF"><i data-lucide="file-down" class="w-4 h-4"></i></button>` : ''}</div>`, cls: 'text-right' }
   ], lista, { vacio: 'Todavía no hay solicitudes de constancias.' });
-  pintarConsultasExtraAdmin();
 }
 
 async function resolverConstancia(id, aprobar) {
@@ -6588,6 +7136,19 @@ function primerMesSistema() {
 }
 
 /* ---------- Ajustes v4 ---------- */
+/** Muestra la selección de vacantes entre los departamentos activos. */
+function ajustesVacantesHTML(config, departamentos, dis) {
+  const elegidos = JSON.parse(config.PORTAL_DEPARTAMENTOS || '[]');
+  const opciones = departamentos.filter(d => d.Activo).map(d => `<label class="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm">
+    <input type="checkbox" name="vacanteDep" value="${esc(d.Nombre)}" class="h-4 w-4 accent-[#C10866]" ${elegidos.includes(d.Nombre) ? 'checked' : ''} ${dis}>
+    ${esc(d.Nombre)}</label>`).join('');
+  return `<fieldset id="aj-vacantes" class="mt-4">
+    <legend class="etiqueta">Departamentos con vacantes</legend>
+    <p class="text-xs text-slate-500 mb-2">Marca los departamentos que quieres publicar. Si no marcas ninguno y el portal está abierto, se aceptan postulaciones generales.</p>
+    <div class="flex flex-wrap gap-x-4 gap-y-2">${opciones || 'No hay departamentos activos.'}</div>
+  </fieldset>`;
+}
+
 /** Tarjeta de Ajustes para pedidos, portal de empleo y datos de las constancias. */
 function ajustesV4HTML(c, departamentos, campo, interruptor, dis) {
   const elegidos = String(c.PEDIDOS_DEPARTAMENTOS || '').split(/[,;]/).map(x => normalizar(x.trim())).filter(Boolean);
@@ -6601,14 +7162,14 @@ function ajustesV4HTML(c, departamentos, campo, interruptor, dis) {
     </div>
     <div class="tarjeta p-5">
       <h3 class="titulo-tarjeta">Portal "Trabaja con nosotros"</h3>
-      <p class="text-xs text-slate-400 mb-4">Página pública donde los aspirantes dejan su contacto, el departamento y su currículum, cédula y RIF en PDF. Todo llega al banco de currículums.</p>
+      <p class="text-xs text-slate-400 mb-4">Los aspirantes dejan sus datos de contacto, currículum y cédula en PDF. El RIF es opcional. Todo llega al banco de currículums.</p>
       <div class="grid sm:grid-cols-2 gap-4">
-        ${interruptor('PORTAL_ABIERTO', 'Recibir postulaciones', 'Si lo apagas, la página muestra que por ahora no hay vacantes.')}
+        ${interruptor('PORTAL_ABIERTO', 'Recibir postulaciones', 'Si lo apagas, el portal deja de recibir postulaciones.')}
         <div class="rounded-xl border border-slate-200 p-3 text-sm"><p class="font-semibold text-slate-800 mb-1">Enlace para compartir</p>
           <a href="${URL_PORTAL}" target="_blank" rel="noopener" class="text-marca-700 break-all">${URL_PORTAL}</a>
           <button type="button" data-acc="copiar-portal" class="btn-sec btn-sm mt-2 w-full"><i data-lucide="copy" class="w-4 h-4"></i>Copiar enlace</button></div>
-
       </div>
+      ${c.PORTAL_DEPARTAMENTOS !== undefined ? ajustesVacantesHTML(c, departamentos, dis) : ''}
     </div>
     <div class="tarjeta p-5">
       <h3 class="titulo-tarjeta">Datos para las constancias de trabajo</h3>
@@ -6630,12 +7191,13 @@ async function copiarPortal() {
 
 /* ---------- Acciones de botones (v4) ---------- */
 Object.assign(ACC, {
+  'recargar-bloque-emp': d => recargarBloqueEmp(d.bloque),
   'tab-emp': d => cambiarTabEmp(d.tab),
   'pausa-rrhh': () => formPausaRRHH(),
   'pz-todos': () => { const v = $$('[name=pz_emp]').filter(i => !i.closest('.hidden')); const todos = v.every(i => i.checked); v.forEach(i => { i.checked = !todos; }); },
   'guardar-pausa': () => guardarPausa(),
   'ver-pausas': d => verPausas(d.id),
-  'quitar-pausa': d => quitarPausa(d.id, d.i),
+  'quitar-pausa': d => quitarPausa(d.id, d.i, d.pausa),
   'nuevo-pedido': () => formPedido(),
   'editar-pedido': d => formPedido(d.id),
   'ver-pedido': d => verPedido(d.id),
@@ -6648,6 +7210,11 @@ Object.assign(ACC, {
   'ped-flujo': d => aplicarFlujo(d.f),
   'ped-filtro': d => { S.pedFiltro = d.f; pintarPedidosEmp(); },
   'mover-pedido': d => moverPedido(d.id, d.accion),
+  'etiquetar-pedido': d => formActividadPedido(d.id, 'etiquetar'),
+  'reasignar-pedido': d => formActividadPedido(d.id, 'reasignar'),
+  'nota-pedido': d => formActividadPedido(d.id, 'nota'),
+  'guardar-actividad-pedido': guardarActividadPedido,
+  'completar-nota-pedido': d => actualizarActividadPedido('notaPedido', { id: d.id, completar: d.nota }),
   'autorizar-pedido': d => autorizarPedido(d.id, true),
   'no-autorizar-pedido': d => autorizarPedido(d.id, false),
   'nueva-encuesta': () => (S.clima ? formEncuesta() : cargarClima().then(() => formEncuesta())),
@@ -6778,11 +7345,11 @@ function mostrarAvisoVersion() {
   const fecha = f.toLocaleDateString('es-VE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'America/Caracas' });
   const hora = f.toLocaleTimeString('es-VE', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Caracas' });
   const novedades = [
-    ['clock', 'Pide permisos de <b>medio día</b> (mañana o tarde) o <b>por horas</b> desde tu celular.'],
-    ['utensils', 'De <b>12:00 a 13:00</b> es tu hora de almuerzo: se descuenta sola y la app te avisa al empezar y antes de volver.'],
-    ['package-plus', 'En <b>Me falta material</b> puedes pedir <b>varios materiales</b> en una sola requisición.'],
-    ['smile', 'Al entregar un pedido, el cliente puede <b>calificar a cada departamento</b> con una encuesta corta.'],
-    ['trophy', 'Tu <b>responsabilidad y compromiso</b> se reconoce con tu asistencia, tus marcajes y tus tareas a tiempo.']
+    ['layout-list', 'Abre y cierra las secciones de <b>Trabajo</b> y <b>Trámites</b>. La hora de Caracas y los reconocimientos quedan visibles en todas las pestañas.'],
+    ['clipboard-list', 'En <b>Diseño</b> puedes tomar pedidos y ver los que tienes asignados en <b>Mis pedidos</b>.'],
+    ['camera', 'Si trabajas el <b>domingo</b>, marca entrada y salida en las instalaciones con GPS, una foto en vivo y el motivo. RRHH revisa el marcaje antes de reconocer las horas.'],
+    ['timer', 'En <b>Trámites → Mis horas extra</b>, toca <b>Consultar</b> para pedir a RRHH las horas y el estado de pago de un período.'],
+    ['trophy', 'Consulta el <b>Top 3</b> y el <b>departamento del mes</b> cuando se publique el resultado.']
   ];
   abrirModal({
     titulo: '🎉 ¡Sumanpek App se actualizó!',
@@ -6834,11 +7401,10 @@ function pesosDelMes() {
 }
 
 /** Texto de la fórmula para mostrarlo encima del ranking: "Ranking: 25% puntualidad + …". */
-function textoFormulaMes() {
-  const w = pesosDelMes();
+function textoFormulaMes(w = pesosDelMes()) {
   const partes = [[w.puntualidad, 'puntualidad'], [w.asistencia, 'asistencia'], [w.evaluacion, 'evaluación de desempeño'], [w.produccion, 'producción del departamento']]
     .filter(([p]) => p > 0).map(([p, t]) => `${p}% ${t}`);
-  return `Ranking del mes: ${partes.join(' + ')}. Solo entra quien ya tiene su evaluación del mes.`;
+  return `Ranking del mes: ${partes.join(' + ')}. Solo entra quien sigue contratado, tiene al menos 12 días de asistencia y cuenta con evaluación del mes.`;
 }
 
 /** Lista corta de quienes no entran al ranking porque les falta la evaluación del mes. */
@@ -6864,24 +7430,6 @@ function produccionDe({ email = '', dep = '' }, desde, hasta) {
   });
   const total = aprobadas + rechazos;
   return { aprobadas, rechazos, perdidas, puntaje: total ? Math.max(0, 100 * aprobadas / total - 10 * perdidas) : null };
-}
-
-/**
- * v4.3: producción por departamento calculada en el servidor (incluye las encuestas de clientes).
- * Devuelve { departamento normalizado: datos } o null si el servidor todavía no la tiene (se usa produccionDe).
- */
-async function produccionDelMes(desde, hasta) {
-  const clave = desde + '|' + hasta;
-  S.prodMes = S.prodMes || {};
-  const guardada = S.prodMes[clave];
-  if (guardada && Date.now() - guardada.t < VIDA_DATOS_MS) return guardada.mapa;
-  try {
-    const d = await api('produccionMes', { desde, hasta }, { silencioso: true });
-    const mapa = {};
-    d.departamentos.forEach(g => { mapa[normalizar(g.departamento)] = g; });
-    S.prodMes[clave] = { mapa, t: Date.now() };
-    return mapa;
-  } catch (e) { return null; }
 }
 
 /** Texto corto de las encuestas de clientes en la producción: " · clientes: 2 buenas, 1 mala". */
@@ -6934,69 +7482,181 @@ async function guardarVacPrevias() {
 /* ---------- Consulta de horas extra ---------- */
 /** Tarjeta en Trámites: el colaborador pide conocer su saldo; RRHH decide si lo comparte. */
 function pintarMisHorasExtra() {
-  let el = $('#mc-horas-extra');
-  if (!el) { $('#mc-constancias').insertAdjacentHTML('afterend', '<div id="mc-horas-extra"></div>'); el = $('#mc-horas-extra'); }
+  const el = $('#mc-horas-extra');
   const hx = S.misHx || [];
   const pend = hx.find(x => x.Estado === 'Pendiente');
   el.innerHTML = `<div class="tarjeta">
     <div class="px-5 py-4 flex items-center justify-between gap-3 ${hx.length ? 'border-b border-slate-100' : ''}">
       <div class="flex items-center gap-3 min-w-0"><span class="h-11 w-11 rounded-xl bg-navy-50 text-navy-700 flex items-center justify-center shrink-0"><i data-lucide="timer" class="w-5 h-5"></i></span>
-        <div class="min-w-0"><p class="font-semibold text-slate-800">Mis horas extra</p><p class="text-xs text-slate-500">Pide a RRHH conocer tu saldo acumulado.</p></div></div>
+        <div class="min-w-0"><p class="font-semibold text-slate-800">Consulta por período</p><p class="text-xs text-slate-500">Pide a RRHH que te comparta un período.</p></div></div>
       ${pend ? '<span class="insignia bg-amber-100 text-amber-700 shrink-0">En revisión</span>' : '<button data-acc="pedir-hx" class="btn-primario btn-sm shrink-0">Consultar</button>'}</div>
     <div class="divide-y divide-slate-100">${hx.filter(x => x.Estado !== 'Pendiente').slice(0, 3).map(x => `<div class="px-5 py-3">
-      ${x.Estado === 'Respondida' ? `<p class="text-sm"><b class="text-marca-700 text-lg">${fmtHoras(x.Minutos)}</b> <span class="text-slate-500">en ${esc(x.Dias)} día(s)</span></p>
-        <p class="text-xs text-slate-500">Del ${esc(fmtFecha(x.Desde))} al ${esc(fmtFecha(x.Hasta))}${x.Comentario ? ' · ' + esc(x.Comentario) : ''}</p>`
+      ${x.Estado === 'Respondida' ? `<p class="text-sm"><b class="text-marca-700 text-lg">${fmtMin(x.Minutos)}</b> <span class="text-slate-500">${esc(x.EstadoPago || '')}</span></p>
+        <p class="text-xs text-slate-500">Del ${esc(fmtFecha(x.Desde))} al ${esc(fmtFecha(x.Hasta))}</p>`
         : `<p class="text-sm text-slate-600">No compartida: ${esc(x.Comentario)}</p>`}
       <p class="text-[11px] text-slate-400 mt-0.5">Respondida el ${esc(String(x.Resuelto).slice(0, 10))}</p></div>`).join('')}</div></div>`;
   iconos();
 }
 
 async function pedirHorasExtra() {
-  const motivo = await dialogo({ titulo: 'Consultar mis horas extra', mensaje: 'RRHH revisará tu solicitud y te avisará por aquí. Puedes indicar el motivo (opcional).', boton: 'Enviar', conTexto: true, opcional: true, placeholder: 'Ej.: quiero saber cuántas tengo acumuladas' });
+  const motivo = await dialogo({ titulo: 'Consultar mis horas extra', mensaje: 'RRHH elegirá las fechas y te avisará por aquí. Puedes indicar el motivo (opcional).', boton: 'Enviar', conTexto: true, opcional: true, placeholder: 'Ej.: quiero consultar la semana anterior' });
   if (motivo === null || motivo === false) return;
   try { await api('pedirConsultaExtra', { motivo: motivo || '' }, { texto: 'Enviando…' }); toast('Listo: RRHH te responderá pronto.', 'ok'); cargarTramites(); }
   catch (e) { toast(e.message, 'error'); }
 }
 
-/** Panel de RRHH: consultas de horas extra (debajo de las constancias). */
+/** Muestra las consultas junto con el corte semanal en Horas extra. */
 function pintarConsultasExtraAdmin() {
-  let cont = $('#hx-tabla');
-  if (!cont) {
-    $('#co-tabla').closest('.tarjeta').insertAdjacentHTML('afterend', `<div class="tarjeta mt-5"><div class="px-5 py-4 border-b border-slate-100"><h3 class="titulo-tarjeta">Consultas de horas extra</h3>
-      <p class="text-xs text-slate-400">El personal no ve su saldo directamente: lo pide y RRHH decide si lo comparte (junto con Administración).</p></div><div id="hx-tabla" class="overflow-x-auto scroll-fino"></div></div>`);
-    cont = $('#hx-tabla');
-  }
   renderTabla('hx-tabla', 't-horas-extra', [
     { t: 'Persona', v: c => `<b>${esc(nombreCompleto(empPorId(c.EmpleadoID)) || c.EmpleadoID)}</b><div class="text-xs text-slate-500">${esc(empPorId(c.EmpleadoID)?.Departamento || '')}</div>`, s: c => nombreCompleto(empPorId(c.EmpleadoID)), c: c => nombreCompleto(empPorId(c.EmpleadoID)) },
     { t: 'Motivo', v: c => esc(c.Motivo || '—'), c: c => c.Motivo },
     { t: 'Solicitada', v: c => esc(String(c.Solicitado).slice(0, 16)), s: c => c.Solicitado, c: c => c.Solicitado },
-    { t: 'Saldo', v: c => c.Estado === 'Pendiente' && c.calculo ? `<span class="text-slate-500">Calculado: <b>${fmtHoras(c.calculo.minutos)}</b> (${c.calculo.dias} días)</span>` : c.Minutos !== '' ? `<b>${fmtHoras(c.Minutos)}</b>` : '—', c: c => c.Minutos || (c.calculo ? c.calculo.minutos : '') },
+    { t: 'Período compartido', v: c => c.Estado === 'Respondida' ? `<b>${fmtMin(c.Minutos)}</b><div class="text-xs">${fmtFecha(c.Desde)} al ${fmtFecha(c.Hasta)}</div>` : '—' },
     { t: 'Estado', v: c => `<span class="insignia ${c.Estado === 'Pendiente' ? 'bg-amber-100 text-amber-700' : c.Estado === 'Respondida' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}">${esc(c.Estado)}</span>`, s: c => c.Estado, c: c => c.Estado },
-    { t: '', v: c => c.Estado === 'Pendiente' ? `<div class="flex justify-end gap-1 whitespace-nowrap no-print"><button data-acc="hx-compartir" data-id="${esc(c.ID)}" class="solo-rrhh btn-primario btn-sm">Compartir saldo</button>
+    { t: '', v: c => c.Estado === 'Pendiente' ? `<div class="flex justify-end gap-1 whitespace-nowrap no-print"><button data-acc="hx-compartir" data-id="${esc(c.ID)}" class="solo-rrhh btn-primario btn-sm">Compartir período</button>
       <button data-acc="hx-no" data-id="${esc(c.ID)}" class="solo-rrhh btn-sec btn-sm">No compartir</button></div>` : '', cls: 'text-right' }
   ], S.hx || [], { vacio: 'Nadie ha pedido conocer sus horas extra.' });
 }
 
 async function resolverHorasExtra(id, compartir) {
-  let comentario = '';
-  if (!compartir) { comentario = await dialogo({ titulo: 'No compartir el saldo', mensaje: 'La persona verá este motivo.', boton: 'Enviar', peligro: true, conTexto: true, placeholder: 'Ej.: lo conversamos en persona con Administración' }); if (!comentario) return; }
-  else if (!await confirmar('La persona verá en su teléfono el total de horas extra desde la fecha de inicio del sistema.', { titulo: '¿Compartir el saldo?', boton: 'Compartir', peligro: false })) return;
-  try { await api('resolverConsultaExtra', { id, compartir, comentario }, { texto: 'Guardando…' }); toast(compartir ? 'Saldo compartido.' : 'Respuesta enviada.', 'ok'); cargarConstanciasAdmin(); }
-  catch (e) { toast(e.message, 'error'); }
+  if (compartir) {
+    const hoy = momentoCaracas().fecha, p = S.periodoExtra;
+    const desde = p && p.desde <= hoy ? p.desde : hoy, hasta = p && p.hasta <= hoy ? p.hasta : hoy;
+    abrirModal({ titulo: 'Compartir horas extra', ancho: 'sm:max-w-lg',
+      cuerpo: `<form id="f-hx-compartir" data-id="${esc(id)}" class="space-y-3" onsubmit="return false">
+        <p class="text-sm text-slate-500">La persona recibirá las horas y el estado de pago del período elegido.</p>
+        <div class="grid grid-cols-2 gap-2">
+          <label>Desde <input name="desde" type="date" class="campo" max="${hoy}" value="${desde}" required></label>
+          <label>Hasta <input name="hasta" type="date" class="campo" max="${hoy}" value="${hasta}" required></label>
+        </div></form>`,
+      pie: '<button data-acc="cancelar-modal" class="btn-sec">Cancelar</button><button data-acc="hx-enviar" class="btn-primario">Compartir</button>' });
+    return;
+  }
+  const comentario = await dialogo({ titulo: 'No compartir el período', mensaje: 'La persona verá este motivo.', boton: 'Enviar', conTexto: true, placeholder: 'Motivo' });
+  if (comentario) await enviarConsultaExtra({ id, compartir: false, comentario });
+}
+
+/** Envía las fechas elegidas para la consulta. */
+async function compartirConsultaExtra() {
+  const f = $('#f-hx-compartir');
+  if (!f.reportValidity()) return;
+  if (f.desde.value > f.hasta.value) return toast('La fecha Hasta debe ser igual o posterior a Desde.', 'aviso');
+  await enviarConsultaExtra({ id: f.dataset.id, compartir: true, desde: f.desde.value, hasta: f.hasta.value });
+}
+
+/** Guarda la respuesta y actualiza la lista de consultas. */
+async function enviarConsultaExtra(datos) {
+  try {
+    await api('resolverConsultaExtra', datos, { texto: 'Guardando…' });
+    if (datos.compartir) cerrarModal();
+    toast(datos.compartir ? 'Período compartido.' : 'Respuesta enviada.', 'ok');
+    await cargarConsultasExtraAdmin();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+/** Carga las consultas y el corte al entrar en la sección dedicada. */
+function cargarHorasExtraAdmin() {
+  return Promise.all([cargarPeriodoExtra(), cargarConsultasExtraAdmin()]);
+}
+
+/** Carga las solicitudes del personal y actualiza su insignia. */
+async function cargarConsultasExtraAdmin() {
+  try {
+    if (!S.empleados.length) await asegurarCatalogo();
+    S.hx = await api('consultasExtra', {}, { silencioso: true });
+    S.sesion.consultasExtraPendientes = S.hx.filter(c => c.Estado === 'Pendiente').length;
+    aplicarPendientes();
+    pintarConsultasExtraAdmin();
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+/** Consulta el período elegido y evita que una respuesta anterior reemplace a la última. */
+async function cargarPeriodoExtra(desde = $('#hx-semana').value) {
+  const consulta = S.consultaPeriodoExtra = (S.consultaPeriodoExtra || 0) + 1;
+  $('#hx-corte-estado').textContent = 'Cargando período…';
+  $('#hx-cerrar-corte').disabled = true;
+  $('#hx-pago-tabla').innerHTML = '';
+  $('#hx-formula').textContent = '';
+  S.periodoExtra = null;
+  try {
+    const p = await api('horasExtraPeriodo', { desde }, { silencioso: true });
+    if (S.consultaPeriodoExtra === consulta) pintarPeriodoExtra(p);
+  } catch (e) {
+    if (S.consultaPeriodoExtra === consulta) $('#hx-corte-estado').textContent = e.message;
+  }
+}
+
+/** Muestra tarifas, minutos, monto congelado y pago por persona. */
+function pintarPeriodoExtra(p) {
+  S.periodoExtra = p;
+  $('#hx-semana').value = p.desde;
+  const sinSalario = p.personas.some(f => f.TotalCentavos === '');
+  $('#hx-cerrar-corte').disabled = !p.puedeCerrar || sinSalario;
+  const rango = `${fmtFecha(p.desde)} al ${fmtFecha(p.hasta)} · Pago previsto ${fmtFecha(p.fechaPago)}`;
+  const estado = p.historico ? 'Pagado por regla del panel' : p.corte ? 'Corte confirmado el ' + fmtFecha(p.corte.slice(0, 10)) + ' a las ' + fmtHora(p.corte.slice(11))
+    : sinSalario ? 'Completa los salarios semanales pendientes para cerrar' : p.puedeCerrar ? 'Pendiente de confirmar el corte' : 'Período en curso';
+  $('#hx-corte-estado').textContent = rango + ' · ' + estado;
+  $('#hx-formula').textContent = p.historico ? '' : `Salario semanal ÷ ${p.diasSemanales} días ÷ ${p.horasDiarias} horas. Extra diurna: ordinaria × 1,30. Extra nocturna: diurna × 1,50 (7:00 p. m.–5:00 a. m.).`;
+  const dinero = centavos => centavos === '' || centavos === undefined ? '—'
+    : (num(centavos) / 100).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + esc(p.moneda);
+  renderTabla('hx-pago-tabla', 't-pago-extra', [
+    { t: 'Persona', v: f => esc(f.Nombre) },
+    { t: 'Salario semanal', v: f => f.SalarioSemanal === '' ? 'Por completar' : num(f.SalarioSemanal).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 12 }) + ' ' + esc(p.moneda) },
+    { t: 'Tarifa ordinaria', v: f => dinero(f.OrdinariaCentavos) },
+    { t: 'Tarifa diurna', v: f => dinero(f.DiurnaCentavos) },
+    { t: 'Tarifa nocturna', v: f => dinero(f.NocturnaCentavos) },
+    { t: 'Minutos diurnos', v: f => fmtNum(f.MinDiurnos) },
+    { t: 'Minutos nocturnos', v: f => fmtNum(f.MinNocturnos) },
+    { t: 'Total', v: f => `<b>${dinero(f.TotalCentavos)}</b>` },
+    { t: 'Estado', v: f => f.PagadoEn ? 'Pagado · ' + fmtFecha(f.PagadoEn.slice(0, 10)) : p.corte ? 'Pendiente de pago' : 'Pendiente de corte' },
+    { t: '', v: f => p.corte && !f.PagadoEn ? `<button data-acc="hx-pagar" data-id="${esc(f.ID)}" class="btn-primario btn-sm solo-rrhh">Marcar como pagado</button>` : '' }
+  ], p.personas, { pie: false, vacio: p.historico ? 'Los períodos anteriores al 05/12/2026 se consideran pagados.' : 'No hay horas extra reconocidas para este período.' });
+}
+
+/** Confirma el corte mostrado y vuelve a cargar el cálculo si cambió antes de guardar. */
+async function cerrarCorteExtra() {
+  const p = S.periodoExtra;
+  if (!p?.puedeCerrar) return;
+  if (!await confirmar(`Se fijarán las horas, tarifas y montos del ${fmtFecha(p.desde)} al ${fmtFecha(p.hasta)}. Las correcciones posteriores quedan fuera de este pago.`,
+    { titulo: '¿Confirmar corte de horas extra?', boton: 'Confirmar corte', peligro: false })) return;
+  try {
+    const r = await api('cerrarCorteExtra', { desde: p.desde, huella: p.huella });
+    if ($('#hx-semana').value === p.desde) pintarPeriodoExtra(r);
+    toast('Corte confirmado.', 'ok');
+  } catch (e) {
+    toast(e.message, 'error');
+    if ($('#hx-semana').value === p.desde) cargarPeriodoExtra(p.desde);
+  }
+}
+
+/** Confirma que se pagó el monto completo del corte para esta persona. */
+async function marcarPagoExtra(id) {
+  const p = S.periodoExtra, f = p?.personas.find(x => x.ID === id);
+  if (!f || f.PagadoEn) return;
+  if (!await confirmar(`Se registrará el pago completo de ${f.Nombre} para este período.`,
+    { titulo: '¿Marcar como pagado?', boton: 'Marcar como pagado', peligro: false })) return;
+  try {
+    const r = await api('marcarPagoExtra', { id });
+    if ($('#hx-semana').value === p.desde) pintarPeriodoExtra(r);
+    toast('Pago registrado.', 'ok');
+  } catch (e) { toast(e.message, 'error'); }
 }
 
 /* ---------- Revisión de RRHH en los pedidos ---------- */
+/** Revisa la misma entrega que se mostró al abrir el pedido. */
 async function revisarPedido(id, aprobar) {
+  const x = S.ped?.pedidos.find(p => p.ID === id);
+  if (!x) return;
+  const et = etapaActual(x), enviado = et?.enviado || '';
   if (aprobar) {
-    try { const r = await api('revisarPedido', { id, aprobar: true }, { texto: 'Aprobando…' }); toast(r.Estado === 'Listo para entregar' ? 'Aprobado: Ventas ya puede avisar al cliente.' : `Aprobado: pasó a ${etapaActual(r)?.dep}.`, 'ok'); cerrarModal(); cargarPedidos(); }
+    try { const r = await api('revisarPedido', { id, aprobar: true, etapa: x.EtapaActual, enviado }, { texto: 'Aprobando…' }); toast(r.Estado === 'Listo para entregar' ? 'Aprobado: Ventas ya puede avisar al cliente.' : `Aprobado: pasó a ${etapaActual(r)?.dep}.`, 'ok'); cerrarModal(); cargarPedidos(); }
     catch (e) { toast(e.message, 'error'); }
     return;
   }
-  const x = S.ped?.pedidos.find(p => p.ID === id);
   abrirModal({
     titulo: `Rechazar trabajo · ${x ? x.Numero + ' · ' + etapaActual(x)?.dep : ''}`,
     ancho: 'sm:max-w-lg',
-    cuerpo: `<form id="f-rev" data-id="${esc(id)}" class="space-y-4" onsubmit="return false">
+    cuerpo: `<form id="f-rev" data-id="${esc(id)}" data-etapa="${x.EtapaActual}" data-enviado="${esc(enviado)}" class="space-y-4" onsubmit="return false">
       <p class="text-sm text-slate-600">El trabajo vuelve a <b>${esc(x ? etapaActual(x)?.dep : '')}</b> con tu motivo y cuenta como un error de ese departamento en su producción.</p>
       <div><label class="etiqueta">¿Qué hay que corregir? *</label><textarea name="motivo" rows="3" maxlength="300" class="campo" required placeholder="Ej.: los colores no coinciden con el arte aprobado"></textarea></div>
       <label class="flex items-start gap-3 rounded-xl border border-slate-200 p-3 cursor-pointer"><input type="checkbox" name="perdida" class="mt-0.5 h-5 w-5 accent-[#C10866]">
@@ -7014,7 +7674,7 @@ async function enviarRechazo() {
   if (!f.reportValidity()) return;
   if (f.perdida.checked && !f.detalle.value.trim()) return toast('Describe qué material se perdió.', 'aviso');
   try {
-    await api('revisarPedido', { id: f.dataset.id, aprobar: false, motivo: f.motivo.value, perdida: f.perdida.checked, detalle: f.detalle.value }, { texto: 'Devolviendo…' });
+    await api('revisarPedido', { id: f.dataset.id, etapa: f.dataset.etapa, enviado: f.dataset.enviado, aprobar: false, motivo: f.motivo.value, perdida: f.perdida.checked, detalle: f.detalle.value }, { texto: 'Devolviendo…' });
     toast('Trabajo rechazado: el departamento ya recibió el aviso.', 'ok'); cerrarModal(); cargarPedidos();
   } catch (e) { toast(e.message, 'error'); }
 }
@@ -7025,11 +7685,14 @@ const MATERIAL_ABIERTO = ['Pendiente', 'En compra'];
 const MAX_RENGLONES_MATERIAL = 20;
 
 async function cargarMaterial() {
+  const vigente = iniciarCargaEmp('alertasMaterial');
   try {
-    S.mat = await api('alertasMaterial', {}, { silencioso: true });
-    if (!$('#v-marcaje').classList.contains('hidden')) pintarMaterialEmp();
+    const d = await api('alertasMaterial', {}, { silencioso: true });
+    if (!vigente()) return;
+    S.mat = d;
+    if (!$('#v-marcaje').classList.contains('hidden')) { pintarMaterialEmp(); finalizarCargaEmp('alertasMaterial'); }
     if (S.seccion === 'materiales' && !$('#v-admin').classList.contains('hidden')) pintarMaterialAdmin();
-  } catch (e) { /* se reintenta al volver a la pestaña */ }
+  } catch (e) { if (vigente() && !$('#v-marcaje').classList.contains('hidden')) finalizarCargaEmp('alertasMaterial', e); }
 }
 
 /** Renglones de una requisición (las alertas viejas llegan del servidor como un solo renglón). */
@@ -7071,13 +7734,12 @@ function filaMaterial(a) {
 
 /** Tarjeta en la pestaña Trabajo. */
 function pintarMaterialEmp() {
-  let el = $('#mc-material');
-  if (!el) { $('#mc-pedidos').insertAdjacentHTML('afterend', '<div id="mc-material"></div>'); el = $('#mc-material'); }
+  const el = $('#mc-material');
   if (!S.sesion.empleadoId) { el.innerHTML = ''; return; }
   const l = (S.mat?.alertas || []).filter(a => S.mat.gestiona || MATERIAL_ABIERTO.includes(a.Estado) || String(a.Actualizado).slice(0, 10) >= sumarDias(hoyStr(), -7));
   el.innerHTML = `<div class="tarjeta">
     <div class="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
-      <div class="min-w-[11rem] flex-1"><h3 class="titulo-tarjeta">🧰 Material</h3><p class="text-xs text-slate-400">${S.mat?.gestiona ? 'Requisiciones de los departamentos para compras' : 'Avisa a compras lo que le falta a tu departamento'}</p></div>
+      <div class="min-w-[11rem] flex-1"><h3 class="titulo-tarjeta">Requisiciones</h3><p class="text-xs text-slate-400">${S.mat?.gestiona ? 'Requisiciones de los departamentos para compras' : 'Avisa a compras lo que le falta a tu departamento'}</p></div>
       <div class="flex justify-end gap-2 shrink-0 ml-auto">
         <button data-acc="imprimir-material" class="btn-sec btn-sm" title="Imprimir listado"><i data-lucide="printer" class="w-4 h-4"></i></button>
         <button data-acc="nuevo-material" class="btn-primario btn-sm"><i data-lucide="plus" class="w-4 h-4"></i>Me falta material</button></div></div>
@@ -7354,7 +8016,7 @@ function ajustesV42HTML(c, departamentos, campo, interruptor, dis) {
     <div class="tarjeta p-5">
       <h3 class="titulo-tarjeta">Revisión de calidad de los pedidos</h3>
       <p class="text-xs text-slate-400 mb-4">RRHH aprueba el trabajo de cada departamento antes de que pase al siguiente o a Ventas. Los rechazos restan en la producción.</p>
-      <div class="grid sm:grid-cols-2 gap-4 items-end">${interruptor('PEDIDOS_REVISION_RRHH', 'RRHH revisa cada etapa', 'Si lo apagas, el pedido pasa directo al siguiente departamento.')}
+      <div class="grid sm:grid-cols-2 gap-4 items-end">${interruptor('PEDIDOS_REVISION_RRHH', 'RRHH revisa cada etapa', 'Diseño siempre requiere aprobación de RRHH para pasar a Impresión.')}
         ${campo('PEDIDOS_HORAS_REVISION', 'Alerta si una revisión espera más de (horas)', 'number', 'min="1" max="72"')}</div>
     </div>
     ${ajustesEncuestaClienteHTML(c, campo, interruptor)}
@@ -7392,6 +8054,10 @@ Object.assign(ACC, {
   'pedir-hx': () => pedirHorasExtra(),
   'hx-compartir': d => resolverHorasExtra(d.id, true),
   'hx-no': d => resolverHorasExtra(d.id, false),
+  'hx-enviar': () => compartirConsultaExtra(),
+  'hx-semana': d => { const desde = S.periodoExtra?.desde; if (desde) cargarPeriodoExtra(sumarDias(desde, Number(d.paso))); },
+  'hx-cerrar-corte': () => cerrarCorteExtra(),
+  'hx-pagar': d => marcarPagoExtra(d.id),
   'revisar-pedido': d => revisarPedido(d.id, d.ok === '1'),
   'enviar-rechazo': () => enviarRechazo(),
   'nuevo-material': () => formMaterial(),
