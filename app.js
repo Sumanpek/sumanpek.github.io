@@ -15,9 +15,9 @@ const CONFIG = {
   GOOGLE_CLIENT_ID: '110601279842-om0i0kqev5ut2q8quu71v8j82cf1b3hs.apps.googleusercontent.com'
 };
 
-const VERSION = '4.4.0';
+const VERSION = '4.4.1';
 /** Fecha y hora en que se terminó de desarrollar esta versión (se muestra en el aviso de actualización). */
-const VERSION_FECHA = '2026-12-11T17:54:00-04:00';
+const VERSION_FECHA = '2026-12-15T14:44:00-04:00';
 const APP_NOMBRE = 'Sumanpek App';
 const APP_AUTOR = 'Anabel Martínez RRHH';
 const APP_URL = 'https://sumanpek.github.io/';
@@ -147,11 +147,11 @@ const hoyStr = () => fechaStr(new Date());
 /** Lee la fecha y hora de Caracas, incluso desde un teléfono en otra zona horaria. */
 function momentoCaracas() {
   const formato = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Caracas', year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
   const servidor = new Date(S.sesion?.hoy + 'T' + S.sesion?.horaServidor + '-04:00').getTime();
   const ahora = Number.isFinite(servidor) && S.sesionT ? new Date(servidor + Math.max(0, Date.now() - S.sesionT)) : new Date();
   const p = Object.fromEntries(formato.formatToParts(ahora).map(x => [x.type, x.value]));
-  return { fecha: p.year + '-' + p.month + '-' + p.day, minutos: Number(p.hour) * 60 + Number(p.minute) };
+  return { fecha: p.year + '-' + p.month + '-' + p.day, minutos: Number(p.hour) * 60 + Number(p.minute), segundos: Number(p.second) };
 }
 const aFecha = s => new Date(String(s).slice(0, 10) + 'T12:00:00');
 const sumarDias = (s, n) => { const d = aFecha(s); d.setDate(d.getDate() + n); return fechaStr(d); };
@@ -160,6 +160,12 @@ const rangoFechas = (a, b) => { const out = []; let d = a, g = 0; while (d <= b 
 const fmtFecha = s => s ? aFecha(s).toLocaleDateString('es-VE', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
 const fmtFechaCorta = s => s ? aFecha(s).toLocaleDateString('es-VE', { weekday: 'short', day: '2-digit', month: 'short' }) : '—';
 const fmtHora = s => s ? String(s).slice(0, 5) : '—';
+/** Muestra la fecha junto a la hora cuando la salida pertenece al día siguiente. */
+function fmtSalida(a) {
+  return a?.Salida && a.FechaSalida && a.FechaSalida !== a.Fecha
+    ? `${fmtHora(a.Salida)} · ${fmtFecha(a.FechaSalida)}` : fmtHora(a?.Salida);
+}
+
 const fmtMin = m => { m = Math.round(num(m)); if (!m) return '0 min'; const h = Math.floor(m / 60), r = m % 60; return h ? `${h} h ${pad(r)} min` : `${r} min`; };
 const fmtHoras = m => (num(m) / 60).toLocaleString('es-VE', { maximumFractionDigits: 1 }) + ' h';
 const fmtPct = v => (v === null || v === undefined || !isFinite(v)) ? '—' : Math.round(v) + '%';
@@ -962,14 +968,53 @@ function iniciarReloj() {
     const instante = Number.isFinite(servidor) && S.sesionT ? new Date(servidor + Math.max(0, Date.now() - S.sesionT)) : new Date();
     $('#mc-reloj').textContent = formatoHora.format(instante);
     $('#mc-fecha').textContent = formatoFecha.format(instante);
+    refrescarMarcajeAlCambiarHora();
   };
   pinta();
   S.reloj = setInterval(pinta, 1000);
 }
 function detenerReloj() { if (S.reloj) clearInterval(S.reloj); S.reloj = null; }
 
+/** Incluye las 05:00 exactas en la ventana de salida nocturna. */
+function enVentanaSalida(ahora) {
+  return ahora.minutos < 300 || (ahora.minutos === 300 && ahora.segundos === 0);
+}
+
+/** Actualiza las jornadas al cambiar de fecha o al vencer la ventana de salida. */
+async function refrescarMarcajeAlCambiarHora() {
+  const sesion = S.sesion, ahora = momentoCaracas();
+  if (!sesion?.empleadoId || S.marcando || S.refrescandoMarcaje || Date.now() < (S.reintentarMarcajeEn || 0)) return;
+  const fechaCambio = sesion.hoy !== ahora.fecha;
+  const vencioSalida = sesion.salidaPendiente && !enVentanaSalida(ahora);
+  if (!fechaCambio && !vencioSalida) return;
+  S.refrescandoMarcaje = true;
+  pintarEstadoMarcaje(true);
+  try {
+    const nueva = await api('sesion', {}, { silencioso: true });
+    if (S.sesion !== sesion) return;
+    S.sesion = nueva;
+    S.sesionT = Date.now();
+    if (nueva.tokenApp) guardarToken(nueva.tokenApp);
+    if (fechaCambio) cargarHistorial();
+  } catch (e) {
+    S.reintentarMarcajeEn = Date.now() + 5000;
+  } finally {
+    S.refrescandoMarcaje = false;
+    if ($('#mc-estado') && S.sesion) pintarEstadoMarcaje();
+  }
+}
+
+/** Mantiene disponible el cierre nocturno mientras siga dentro de la ventana de Caracas. */
+function salidaPendienteMarcaje(s, ahora) {
+  const pendiente = s.salidaPendiente;
+  return pendiente && !s.marcajeHoy?.Entrada && enVentanaSalida(ahora) &&
+    pendiente.Fecha === sumarDias(ahora.fecha, -1) ? pendiente : null;
+}
+
 function pintarEstadoMarcaje(bloqueado = false) {
-  const s = S.sesion, r = s.marcajeHoy, el = $('#mc-estado');
+  const s = S.sesion, el = $('#mc-estado'), ahora = momentoCaracas();
+  const r = s.marcajeHoy?.Fecha === ahora.fecha ? s.marcajeHoy : null;
+  const pendiente = salidaPendienteMarcaje(s, ahora);
   const bE = $('#btn-entrada'), bS = $('#btn-salida');
   let html, clase, puedeE = false, puedeS = false;
   if (!s.empleadoId) {
@@ -979,6 +1024,10 @@ function pintarEstadoMarcaje(bloqueado = false) {
     clase = 'bg-slate-50 text-slate-600 border border-slate-200';
     html = 'Aún no has registrado tu entrada de hoy.';
     puedeE = true;
+    if (pendiente) {
+      html += ` Puedes marcar la salida de la jornada del <b>${esc(fmtFecha(pendiente.Fecha))}</b> (entrada a las ${fmtHora(pendiente.Entrada)}).`;
+      puedeS = true;
+    }
   } else if (!r.Salida) {
     const tarde = num(r.MinRetraso) > 0;
     clase = tarde ? 'bg-amber-50 text-amber-800 border border-amber-200' : 'bg-emerald-50 text-emerald-800 border border-emerald-200';
@@ -991,10 +1040,13 @@ function pintarEstadoMarcaje(bloqueado = false) {
   }
   if (r?.EstadoDomingo) html += ' · Domingo ' + esc(r.EstadoDomingo === 'Pendiente' ? 'pendiente de RRHH' : r.EstadoDomingo.toLowerCase());
   else if (s.empleadoId && !r?.Entrada && diaSemana(momentoCaracas().fecha) === 7) html += ' El domingo exige una foto en vivo y el motivo para cada marcaje.';
+  if (s.empleadoId && !r?.Entrada && (diaSemana(ahora.fecha) === 7 || diaSemana(sumarDias(ahora.fecha, -1)) === 7)) {
+    html += ' El cierre nocturno no aplica si la jornada empieza o termina un domingo.';
+  }
   el.className = 'mt-5 rounded-xl px-4 py-3 text-sm font-medium ' + clase;
   el.innerHTML = html;
-  bE.disabled = bloqueado || !puedeE;
-  bS.disabled = bloqueado || !puedeS;
+  bE.disabled = bloqueado || S.marcando || S.refrescandoMarcaje || !puedeE;
+  bS.disabled = bloqueado || S.marcando || S.refrescandoMarcaje || !puedeS;
   pintarPausasEmp();
 }
 
@@ -1113,10 +1165,19 @@ function capturarDomingo() {
 }
 
 async function marcar(tipo) {
+  if (S.marcando || S.refrescandoMarcaje) return;
   const sesion = S.sesion, g = sesion.geocerca;
+  const ahora = momentoCaracas();
+  const hoy = sesion.marcajeHoy?.Fecha === ahora.fecha ? sesion.marcajeHoy : null;
+  const jornada = tipo === 'SALIDA' ? (hoy?.Entrada ? hoy : salidaPendienteMarcaje(sesion, ahora)) : null;
+  if (tipo === 'SALIDA' && !jornada?.ID) {
+    pintarEstadoMarcaje();
+    return;
+  }
+  S.marcando = true;
   pintarEstadoMarcaje(true);
   try {
-    const domingo = diaSemana(momentoCaracas().fecha) === 7;
+    const domingo = diaSemana(ahora.fecha) === 7;
     const intento = domingo ? await api('prepararMarcajeDomingo', { tipo }, { silencioso: true }) : null;
     if (S.sesion !== sesion) return;
     const soporte = intento ? await abrirCamaraDomingo(tipo) : null;
@@ -1128,13 +1189,14 @@ async function marcar(tipo) {
     pintarGeo(`Ubicación obtenida · ${d} m de la empresa (±${Math.round(accuracy)} m)`, d <= g.radio && accuracy <= g.precisionMax ? 'ok' : 'aviso');
     // El servidor valida distancia y precisión y deja constancia de cada rechazo en el registro de actividad
     if (S.sesion !== sesion) return;
-    const r = await api('marcar', { tipo, lat, lng, precision: accuracy, ...intento, ...soporte }, { texto: tipo === 'ENTRADA' ? 'Registrando entrada…' : 'Registrando salida…' });
+    const r = await api('marcar', { tipo, lat, lng, precision: accuracy, jornadaId: jornada?.ID, versionPagina: VERSION, ...intento, ...soporte }, { texto: tipo === 'ENTRADA' ? 'Registrando entrada…' : 'Registrando salida…' });
     if (S.sesion !== sesion) return;
-    S.sesion.marcajeHoy = r.registro;
+    S.sesion.marcajeHoy = r.registro.Fecha === r.fecha ? r.registro : null;
+    S.sesion.salidaPendiente = null;
     const extra = r.registro.EstadoDomingo ? ' · Pendiente de RRHH' : tipo === 'ENTRADA'
       ? (num(r.minRetraso) > 0 ? ` (${fmtMin(r.minRetraso)} de retraso)` : ' ¡A tiempo!')
       : (num(r.minExtra) > 0 ? ` (${fmtMin(r.minExtra)} extra)` : '');
-    toast(`${tipo === 'ENTRADA' ? 'Entrada' : 'Salida'} registrada a las ${fmtHora(r.hora)}${extra}`, 'ok', 6000);
+    toast(`${tipo === 'ENTRADA' ? 'Entrada' : 'Salida'} registrada a las ${fmtHora(r.hora)}${r.registro.Fecha !== r.fecha ? ' · jornada del ' + fmtFecha(r.registro.Fecha) : ''}${extra}`, 'ok', 6000);
     if (navigator.vibrate) navigator.vibrate(150);
     cargarHistorial();
   } catch (e) {
@@ -1144,6 +1206,7 @@ async function marcar(tipo) {
     toast(msg, 'error', 9000);
     if (e.gps && S.token) api('intentoMarcaje', { tipo, motivo: e.message }, { silencioso: true }).catch(() => {});
   } finally {
+    S.marcando = false;
     if (S.sesion) pintarEstadoMarcaje(false);
   }
 }
@@ -1159,7 +1222,7 @@ async function cargarHistorial() {
       <div class="px-5 py-3 flex items-center justify-between gap-3">
         <div>
           <p class="text-sm font-semibold cap1">${esc(fmtFechaCorta(a.Fecha))}</p>
-          <p class="text-xs text-slate-500">${fmtHora(a.Entrada)} → ${fmtHora(a.Salida)}${a.MinTrabajados ? ' · ' + fmtMin(a.MinTrabajados) : ''}${a.Origen && a.Origen !== 'GPS' ? ' · ' + esc(a.Justificativo || 'manual') : ''}</p>
+          <p class="text-xs text-slate-500">${fmtHora(a.Entrada)} → ${esc(fmtSalida(a))}${a.MinTrabajados ? ' · ' + fmtMin(a.MinTrabajados) : ''}${a.Origen && a.Origen !== 'GPS' ? ' · ' + esc(a.Justificativo || 'manual') : ''}</p>
           ${a.ComentarioDomingo ? `<p class="mt-1 text-xs text-slate-600">${esc(a.ComentarioDomingo)}</p>` : ''}
         </div>
         ${a.EstadoDomingo ? insigniaEstado(a.EstadoDomingo) : num(a.MinRetraso) > 0 ? `<span class="insignia bg-amber-100 text-amber-700">+${Math.round(num(a.MinRetraso))} min</span>` : '<span class="insignia bg-emerald-100 text-emerald-700">A tiempo</span>'}
@@ -1875,7 +1938,7 @@ function pintarManualesDashboard(asistencia, ids) {
     { t: 'Fecha', v: a => `<span class="cap1">${esc(fmtFechaCorta(a.Fecha))}</span>`, s: a => a.Fecha, c: a => a.Fecha },
     { t: 'Empleado', v: a => `<button data-acc="ver-expediente" data-id="${esc(a.EmpleadoID)}" class="font-semibold text-slate-800 hover:text-marca-700 text-left">${esc(nombreCompleto(a._e))}</button><div class="text-xs text-slate-400">${esc(a._e.Departamento || '')}</div>`, s: a => nombreCompleto(a._e), c: a => nombreCompleto(a._e) },
     { t: 'Departamento', v: a => esc(a._e.Departamento), c: a => a._e.Departamento, cls: 'hidden' },
-    { t: 'Horario', v: a => `${fmtHora(a.Entrada)} → ${fmtHora(a.Salida)}`, c: a => `${fmtHora(a.Entrada)} - ${fmtHora(a.Salida)}` },
+    { t: 'Horario', v: a => `${fmtHora(a.Entrada)} → ${esc(fmtSalida(a))}`, c: a => `${fmtHora(a.Entrada)} - ${fmtSalida(a)}` },
     { t: 'Justificativo', v: a => insigniaJustificativo(a), s: a => a.Justificativo || '', c: a => a.Justificativo || 'Sin justificativo' },
     { t: 'Detalle', v: a => `<span class="text-xs text-slate-500">${esc(a.Observacion)}</span>`, c: a => a.Observacion, cls: 'envolver' },
     { t: 'Vía', v: a => a.SolicitudID ? '<span class="insignia bg-navy-50 text-navy-700">Solicitud</span>' : '<span class="insignia bg-slate-100 text-slate-600">RRHH</span>', c: a => a.SolicitudID ? 'Solicitud del empleado' : 'Registro de RRHH' },
@@ -2298,7 +2361,7 @@ function expAsistencia({ empleado: e, asistencia, permisos, evaluaciones }) {
   const tarjetas = [['Asistencia (30 días)', fmtPct(k.pctAsistencia)], ['Puntualidad', fmtPct(k.pctPuntualidad)], ['Retrasos', `${k.tardes} · ${fmtMin(k.minRetraso)}`],
     ['Ausencias', k.ausencias], ['Horas trabajadas', fmtHoras(k.minTrabajados)], ['Horas extra', fmtHoras(k.minExtra)]]
     .map(([t, x]) => `<div class="tarjeta p-4"><p class="text-xs font-semibold text-slate-500">${t}</p><p class="text-xl font-extrabold mt-1">${x}</p></div>`).join('');
-  const filas = asistencia.length ? asistencia.map(a => `<tr><td class="cap1">${esc(fmtFechaCorta(a.Fecha))}</td><td>${fmtHora(a.Entrada)}</td><td>${fmtHora(a.Salida)}</td>
+  const filas = asistencia.length ? asistencia.map(a => `<tr><td class="cap1">${esc(fmtFechaCorta(a.Fecha))}</td><td>${fmtHora(a.Entrada)}</td><td>${esc(fmtSalida(a))}</td>
     <td>${num(a.MinRetraso) > 0 ? `<span class="text-amber-600 font-semibold">${fmtMin(a.MinRetraso)}</span>` : '—'}</td><td>${a.MinTrabajados ? fmtMin(a.MinTrabajados) : '—'}</td>
     <td>${num(a.MinExtra) > 0 ? fmtMin(a.MinExtra) : '—'}</td><td class="text-xs">${esManual(a) ? insigniaJustificativo(a) : `GPS · ${esc(a.DistEntrada)} m`}</td></tr>`).join('')
     : '<tr><td colspan="7" class="text-center text-slate-400 py-8">Sin marcajes en los últimos 90 días.</td></tr>';
@@ -2478,7 +2541,7 @@ async function cargarAsistencia(forzar = false) {
     { t: 'Cédula', v: a => esc(a._e.Cedula || ''), c: a => a._e.Cedula || '', cls: 'hidden' },
     { t: 'Departamento', v: a => esc(a._e.Departamento || '—'), s: a => a._e.Departamento || '', c: a => a._e.Departamento || '' },
     { t: 'Entrada', v: a => `<b>${fmtHora(a.Entrada)}</b>`, s: a => a.Entrada, c: a => a.Entrada },
-    { t: 'Salida', v: a => a.Salida ? `<b>${fmtHora(a.Salida)}</b>` : (a.Fecha < hoyStr() ? '<span class="insignia bg-rose-100 text-rose-700">Sin salida</span>' : '<span class="text-slate-400">—</span>'), s: a => a.Salida, c: a => a.Salida },
+    { t: 'Salida', v: a => a.Salida ? `<b>${esc(fmtSalida(a))}</b>` : (a.Fecha < hoyStr() ? '<span class="insignia bg-rose-100 text-rose-700">Sin salida</span>' : '<span class="text-slate-400">—</span>'), s: a => a.Salida ? `${a.FechaSalida || a.Fecha} ${a.Salida}` : '', c: a => a.Salida ? fmtSalida(a) : '' },
     { t: 'Retraso', v: a => a.EstadoDomingo ? insigniaEstado(a.EstadoDomingo) : num(a.MinRetraso) > 0 ? `<span class="text-amber-600 font-semibold">${fmtMin(a.MinRetraso)}</span>` : '<span class="text-emerald-600">A tiempo</span>', s: a => num(a.MinRetraso), c: a => Math.round(num(a.MinRetraso)) },
     { t: 'Trabajado', v: a => a.MinTrabajados ? fmtMin(a.MinTrabajados) : '—', s: a => num(a.MinTrabajados), c: a => hCSV(a.MinTrabajados) },
     { t: 'Extra', v: a => num(a.MinExtra) > 0 || num(a.MinExtraBruto) > 0 ? `<b class="text-navy-700" title="${num(a.MinExtraBruto) !== num(a.MinExtra) ? esc(`Brutas: ${fmtMin(a.MinExtraBruto)} − retraso ${fmtMin(a.MinRetraso)}`) : ''}">${fmtMin(a.MinExtra)}</b>${num(a.MinExtraBruto) > num(a.MinExtra) ? '<span class="block text-[10px] text-slate-400">compensado</span>' : ''}` : '—', s: a => num(a.MinExtra), c: a => hCSV(a.MinExtra) },
@@ -2549,7 +2612,7 @@ function pintarRevisionDomingos(asistencia) {
   renderTabla('domingo-tabla', 't-domingos', [
     { t: 'Fecha', v: a => fmtFecha(a.Fecha) },
     { t: 'Persona', v: a => esc(nombreCompleto(empPorId(a.EmpleadoID)) || a.EmpleadoID) },
-    { t: 'Marcaje', v: a => `${fmtHora(a.Entrada)} → ${fmtHora(a.Salida)}` },
+    { t: 'Marcaje', v: a => `${fmtHora(a.Entrada)} → ${esc(fmtSalida(a))}` },
     { t: 'Estado', v: a => insigniaEstado(a.EstadoDomingo) },
     { t: '', v: a => `<button data-acc="ver-domingo" data-id="${esc(a.ID)}" class="btn-sec btn-sm">Ver ${a.EstadoDomingo === 'Pendiente' ? 'y revisar' : 'soportes'}</button>` }
   ], lista, { pie: false });
@@ -2697,6 +2760,7 @@ async function formMarcajeManual(id = null) {
     const todos = S.store ? S.store.asistencia : [];
     a = todos.find(x => x.ID === id) || a;
   } else S.manualHechos = [];
+  const hoyCaracas = momentoCaracas().fecha, diaSiguiente = sumarDias(a.Fecha, 1);
   const activos = S.empleados.filter(e => e.Estado !== 'Inactivo').sort(ordenarNombre);
   const hora = h => (fmtHora(h) === '—' ? '' : fmtHora(h));
   const sem = semanaAnterior();
@@ -2720,17 +2784,33 @@ async function formMarcajeManual(id = null) {
         <p id="fm-resumen" class="text-sm font-semibold text-navy-900"></p>
         <label class="flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" name="reemplazar" class="h-4 w-4 accent-[#C10866]"> Reemplazar los días que ya tengan marcaje (si no, se respetan)</label>
       </div>`}
-      ${camposMarcajeHTML({ conModo: false, fecha: a.Fecha, entrada: hora(a.Entrada), salida: hora(a.Salida), justificativo: a.Justificativo || '',
+      ${camposMarcajeHTML({ conModo: false, max: hoyCaracas, fecha: a.Fecha, entrada: hora(a.Entrada), salida: hora(a.Salida), justificativo: a.Justificativo || '',
         detalle: String(a.Observacion || '').replace(/\s*\((registrado|solicitado|por) .+\)$/, ''), etiquetaDetalle: 'Observación' })}
+      ${id ? `<input type="hidden" name="registroId" value="${esc(id)}">
+        <label class="flex items-center gap-2 min-h-[44px] text-sm text-slate-700">
+          <input name="salidaDiaSiguiente" type="checkbox" value="${esc(diaSiguiente)}" class="h-4 w-4 accent-[#C10866]"
+            ${a.FechaSalida === diaSiguiente ? 'checked' : ''} ${diaSiguiente > hoyCaracas || diaSemana(diaSiguiente) === 7 ? 'disabled' : ''}>
+          Salida el día siguiente · ${esc(fmtFecha(diaSiguiente))}${diaSemana(diaSiguiente) === 7 ? ' · domingo con soportes' : ''}
+        </label>` : ''}
       <p class="text-xs text-slate-500">Como RRHH puedes registrar cualquier fecha pasada. Si ya existe un marcaje ese día, se corregirá. Queda en la auditoría.</p>
       ${id ? '' : `<label class="flex items-center gap-2 rounded-xl bg-navy-50 px-4 py-3 text-sm font-semibold text-navy-900"><input type="checkbox" name="seguir" checked class="h-4 w-4 accent-[#C10866]"> Mantener la ventana abierta para seguir registrando</label>
       <div id="fm-hechos" class="hidden rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"></div>`}
     </form>`,
-    pie: `<button data-acc="cancelar-modal" class="btn-sec">${id ? 'Cancelar' : 'Cerrar'}</button><button data-acc="guardar-manual" class="btn-primario"><i data-lucide="check" class="w-4 h-4"></i>Guardar</button>`
+    pie: `<button data-acc="cancelar-modal" class="btn-sec">${id ? 'Cancelar' : 'Cerrar'}</button><button data-acc="guardar-manual" class="btn-primario min-h-[44px]"><i data-lucide="check" class="w-4 h-4"></i>Guardar</button>`
   });
   const form = $('#f-manual');
   form.entrada.required = true;
-  if (id) { form.fecha.readOnly = true; return; }
+  if (id) {
+    form.fecha.readOnly = true;
+    const ajustarSalida = () => {
+      const nocturna = form.salidaDiaSiguiente.checked;
+      form.entrada.readOnly = !!nocturna;
+      form.salida.required = !!nocturna;
+    };
+    form.salidaDiaSiguiente.addEventListener('change', ajustarSalida);
+    ajustarSalida();
+    return;
+  }
   const cajaFecha = form.fecha.closest('div');
   const ajustar = () => {
     const varios = form.querySelector('[name=dias]:checked').value === 'varios';
@@ -2762,7 +2842,13 @@ async function guardarManual() {
     const dias = diasDelLote(form);
     if (!dias.length || dias.length > 31) return toast($('#fm-resumen').textContent, 'aviso', 6000);
     d.fechas = dias; d.reemplazar = !!form.reemplazar.checked;
-  } else d.fecha = form.fecha.value;
+  } else {
+    d.fecha = form.fecha.value;
+    if (form.registroId) {
+      d.id = form.registroId.value;
+      d.fechaSalida = form.salidaDiaSiguiente.checked ? form.salidaDiaSiguiente.value : '';
+    }
+  }
   const seguir = !!form.seguir?.checked;
   const emp = empPorId(empId), nombre = emp ? nombreCompleto(emp) : 'Empleado';
   try {
@@ -3899,7 +3985,7 @@ async function generarReporte() {
       else if (r.fechasAusente.includes(f)) obs = 'AUSENTE';
       if (!a && pp && obs === 'AUSENTE') obs = `AUSENTE (tenía ${pp.Tipo.toLowerCase()} solo de ${duracionDe(pp).toLowerCase()})`;
       else if (f === hoy) obs = 'Jornada en curso';
-      return `<tr class="${cls}"><td class="cap1">${esc(fmtFechaCorta(f))}</td><td>${a ? fmtHora(a.Entrada) : '—'}</td><td>${a ? fmtHora(a.Salida) : '—'}</td>
+      return `<tr class="${cls}"><td class="cap1">${esc(fmtFechaCorta(f))}</td><td>${a ? fmtHora(a.Entrada) : '—'}</td><td>${a ? esc(fmtSalida(a)) : '—'}</td>
         <td class="text-right">${a && a.MinTrabajados ? fmtMin(a.MinTrabajados) : '—'}</td><td class="text-right">${a && num(a.MinRetraso) > 0 ? fmtMin(a.MinRetraso) : '—'}</td>
         <td class="text-right">${a && num(a.MinExtra) > 0 ? fmtMin(a.MinExtra) : '—'}</td><td class="${obs.startsWith('AUSENTE') ? 'text-rose-600 font-bold' : ''}">${esc(obs)}</td></tr>`;
     }).join('');
@@ -7594,6 +7680,7 @@ function pintarPeriodoExtra(p) {
   $('#hx-cerrar-corte').disabled = !p.puedeCerrar || sinSalario;
   const rango = `${fmtFecha(p.desde)} al ${fmtFecha(p.hasta)} · Pago previsto ${fmtFecha(p.fechaPago)}`;
   const estado = p.historico ? 'Pagado por regla del panel' : p.corte ? 'Corte confirmado el ' + fmtFecha(p.corte.slice(0, 10)) + ' a las ' + fmtHora(p.corte.slice(11))
+    : p.ventanaSalidaAbierta ? 'El corte se habilita después de las 05:00 de Caracas'
     : sinSalario ? 'Completa los salarios semanales pendientes para cerrar' : p.puedeCerrar ? 'Pendiente de confirmar el corte' : 'Período en curso';
   $('#hx-corte-estado').textContent = rango + ' · ' + estado;
   $('#hx-formula').textContent = p.historico ? '' : `Salario semanal ÷ ${p.diasSemanales} días ÷ ${p.horasDiarias} horas. Extra diurna: ordinaria × 1,30. Extra nocturna: diurna × 1,50 (7:00 p. m.–5:00 a. m.).`;
